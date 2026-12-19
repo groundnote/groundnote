@@ -30,6 +30,12 @@ const NUMBERS: UseNumbers = {
   ranked: { "gu-fixture-hit": [REF] },
   ranked_default: { "gu-fixture-hit": [REF] },
   unconfirmed_refs: [REF],
+  proactive: {},
+  proactive_abstained: [],
+  groups: {
+    first: { question: { confirmed: 1, unconfirmed_marked: 0, unconfirmed_unmarked: 0 }, mail: { confirmed: 0, unconfirmed_marked: 0, unconfirmed_unmarked: 0 } },
+    negative: { with_head: 0, scored_head: 0, abstained: 0, below_reranker_threshold: 0, coverage: { covered: 0, partial: 0, none: 0 } },
+  },
 };
 
 vi.mock("../../../src/quality/nutzen/measure.js", async (original) => ({

@@ -14,13 +14,17 @@ import type { Logger } from "../../src/log.js";
 import { evalDirOf } from "../../src/quality/eval-set.js";
 import { loadUseCases, useDirOf, UseSetError, useScopes, checkPrivateDir } from "../../src/quality/nutzen/cases.js";
 import { compareUse, type Measured, type WrongVerdict } from "../../src/quality/nutzen/compare.js";
-import { measureUse, rankingDiffs, type UseNumbers, type UseSearchPort } from "../../src/quality/nutzen/measure.js";
+import { measureUse, rankingDiffs, type FirstHeads, type UseMeasure, type UseNumbers, type UseSearchPort } from "../../src/quality/nutzen/measure.js";
 import { useQuotePort, useRecordPort, useSearchPort } from "../../src/quality/nutzen/probe.js";
 import { judgeShown, type UseVerdicts } from "../../src/quality/nutzen/verdicts.js";
 import type { Fraction } from "../../src/quality/suites.js";
 import { appendHistory, baselineOf, FROZEN_FILE, historyOf, readBaseline, readFrozenMeta, writeBaseline, type Baseline, type HistoryLine, type HistoryLineV2 } from "./history.js";
 import { freeze, frozenCounts, makeRunDir, openCopy, removeStaleRuns, stagesOf, useConfig, UseRunError, type HandleFactory, type UseStages } from "./instance.js";
-import { JevGuard, useStageC } from "./jev.js";
+import { DryRunJev, JevGuard, useStageC } from "./jev.js";
+import { parseFeatureSets, parseVariants, probeOf, releaseCheck, searchOrderOf, variantRuns, type VariantRun } from "./variants.js";
+import type { Config } from "../../src/config/file.js";
+import type { SearchOrder } from "../../src/config/file.js";
+import { PseudonymTable } from "../../src/search/rerank/pseudonyms.js";
 import { bestandPaths, checkNotBehind, checkReach, isBlocked, readBestand, type Bestand, type Withheld } from "./bestand.js";
 import { typesafeKey } from "../semantic/harness.js";
 import { jevUsd } from "../semantic/jev-model.js";
@@ -46,7 +50,7 @@ export interface RunDeps {
 }
 
 const USAGE =
-  "usage: eval:nutzen freeze --scope <s> --from <file> | run [--scope <s>] [--stages a|ab|abc --model <id> [--jev-model <jev>] [--max-usd <n>] --bestand <s>=<file> ...] | report [--scope <s>] [--last <n>] | baseline set --scope <s> [--from-line <n>]";
+  "usage: eval:nutzen freeze --scope <s> --from <file> | run [--scope <s>] [--stages a|ab|abc --model <id> [--jev-model <jev>] [--max-usd <n>] --bestand <s>=<file> ... [--variant production,pool,jev-only [--features <f,...>[;<f,...>]] [--request <name>] [--dry-run]]] | report [--scope <s>] [--last <n>] | baseline set --scope <s> [--from-line <n>]";
 
 /** §6: counts warn and error events by name and prints no field. */
 export class CountingLogger implements Logger {
@@ -150,6 +154,46 @@ async function measureTwice(
   guard: JevGuard | null,
   bestand: Bestand | null,
 ): Promise<{ first: UseNumbers; differs: number; judged: UseVerdicts; stageC: Record<string, number>; held: Held | null; keptSha256: string }> {
+  return withCopy(deps, scope, what, log, cases, bestand, async ({ opened, config, kept, held }) => {
+    const c = guard === null ? null : useStageC(config, guard, opened.ops, log);
+    const stageC: Record<string, number> = {};
+    const search = tallied(useSearchPort(opened.db, { config, b: opened.b, c, log }), stageC);
+    const ports = { search, quotes: useQuotePort(opened.db), record: useRecordPort(opened.db), vectorsMissing: opened.vectorsMissing };
+    const requireB = what.stages !== "a";
+    // a stopped guard ends the pass at the next case; its own code, not stage-b-missing, says why
+    const stopped = (): UseRunError | null => guard?.stopped ?? null;
+    const stop = (): boolean => stopped() !== null;
+    // one replay cache per pass (SCHNITT.md §7.12): across both, rank_differs would be 0 by construction
+    guard?.newPass();
+    const first = await measureUse(scope, kept, ports, fallbackAt, requireB, stop);
+    guard?.newPass();
+    const second = first.ok ? await measureUse(scope, kept, ports, fallbackAt, requireB, stop) : first;
+    const why = stopped();
+    if (why !== null) throw why;
+    if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
+    // a comparison of JEV models that fell back to stage b measured no JEV model; "nothing to rerank" is `ran`
+    const without = Object.entries(stageC).filter(([state]) => state !== "ran");
+    if (guard !== null && without.length > 0) throw new UseRunError("stage-c-missing", `scope ${scope}: stage c did not run for every search: ${JSON.stringify(Object.fromEntries(without))}`);
+    return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, held, keptSha256: keptSha256Of(kept) };
+  });
+}
+
+type Opened = Awaited<ReturnType<typeof openCopy>>;
+
+/**
+ * One run copy of a scope with stage b loaded, and the cases left after the bestand list: a case whose expected source
+ * the server blocks, or holds a blocked statement of, would measure what may no longer be read: left out, counted; the
+ * hash catches an expected source the copy does not hold. The run directory is gone when this returns or throws.
+ */
+async function withCopy<T>(
+  deps: RunDeps,
+  scope: string,
+  what: UseStages,
+  log: Logger,
+  cases: Parameters<typeof measureUse>[1],
+  bestand: Bestand | null,
+  body: (copy: { opened: Opened; config: Config; kept: Parameters<typeof measureUse>[1]; held: Held | null }) => Promise<T>,
+): Promise<T> {
   const useDir = useDirOf(deps.evalDir);
   const runDir = makeRunDir(useDir);
   try {
@@ -157,27 +201,9 @@ async function measureTwice(
     const opened = await openCopy(runDir, join(useDir, scope, FROZEN_FILE), scope, config, log, deps.handleOf, bestand);
     try {
       if (opened.model !== what.model) throw new UseRunError("model-missing", `scope ${scope}: stage b loaded another model`);
-      const c = guard === null ? null : useStageC(config, guard, opened.ops, log);
-      const stageC: Record<string, number> = {};
-      const search = tallied(useSearchPort(opened.db, { config, b: opened.b, c, log }), stageC);
-      const ports = { search, quotes: useQuotePort(opened.db), record: useRecordPort(opened.db), vectorsMissing: opened.vectorsMissing };
-      const requireB = what.stages !== "a";
-      // a stopped guard ends the pass at the next case; its own code, not stage-b-missing, says why
-      const stopped = (): UseRunError | null => guard?.stopped ?? null;
-      const stop = (): boolean => stopped() !== null;
       const { withheld } = opened;
-      // a case whose expected source the server blocks, or holds a blocked statement of, would measure what may no
-      // longer be read: left out, counted; the hash catches an expected source the copy does not hold
       const kept = withheld === null || bestand === null ? cases : cases.filter((useCase) => !useCase.expected.some((e) => withheld.tainted.has(e.source.id) || isBlocked(bestand, `source/${e.source.id}`)));
-      const first = await measureUse(scope, kept, ports, fallbackAt, requireB, stop);
-      const second = first.ok ? await measureUse(scope, kept, ports, fallbackAt, requireB, stop) : first;
-      const why = stopped();
-      if (why !== null) throw why;
-      if (!first.ok || !second.ok) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
-      // a comparison of JEV models that fell back to stage b measured no JEV model; "nothing to rerank" is `ran`
-      const without = Object.entries(stageC).filter(([state]) => state !== "ran");
-      if (guard !== null && without.length > 0) throw new UseRunError("stage-c-missing", `scope ${scope}: stage c did not run for every search: ${JSON.stringify(Object.fromEntries(without))}`);
-      return { first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown), stageC, held: withheld === null ? null : { ...withheld, casesLeftOut: cases.length - kept.length }, keptSha256: keptSha256Of(kept) };
+      return await body({ opened, config, kept, held: withheld === null ? null : { ...withheld, casesLeftOut: cases.length - kept.length } });
     } finally {
       opened.close();
     }
@@ -226,6 +252,8 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
           nicht_vorhanden_quellen: twice.held.absentSources,
           fassung_fehlt_aussagen: twice.held.versionRules,
           fassung_fehlt_quellen: twice.held.versionSources,
+          veraltet_aussagen: twice.held.outdatedRules,
+          veraltet_quellen: twice.held.outdatedSources,
           faelle_ausgenommen: twice.held.casesLeftOut,
         };
   const durationMs = Math.round(performance.now() - started);
@@ -267,13 +295,269 @@ async function runScope(deps: RunDeps, scope: string, what: UseStages, log: Logg
     wrong_verdict: comparison.wrong,
   };
   appendHistory(useDir, line);
-  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} nicht_vorhanden_aussagen=${String(held.nicht_vorhanden_aussagen)} nicht_vorhanden_quellen=${String(held.nicht_vorhanden_quellen)} fassung_fehlt_aussagen=${String(held.fassung_fehlt_aussagen)} fassung_fehlt_quellen=${String(held.fassung_fehlt_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
+  if (held !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(held.gesperrt_aussagen)} gesperrt_quellen=${String(held.gesperrt_quellen)} nicht_vorhanden_aussagen=${String(held.nicht_vorhanden_aussagen)} nicht_vorhanden_quellen=${String(held.nicht_vorhanden_quellen)} fassung_fehlt_aussagen=${String(held.fassung_fehlt_aussagen)} fassung_fehlt_quellen=${String(held.fassung_fehlt_quellen)} veraltet_aussagen=${String(held.veraltet_aussagen)} veraltet_quellen=${String(held.veraltet_quellen)} faelle_ausgenommen=${String(held.faelle_ausgenommen)}`);
   deps.out(numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs));
   if (jev !== undefined) deps.out(jevLine(scope, jev));
   const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline, unstable: EXIT.unstable }[verdict];
   // a loud unconfirmed_wrong is an alarm of its own, also beside no-baseline (§17.8)
   const wrongCode = comparison.wrong === "loud" ? EXIT.loud : EXIT.ok;
   return { code: worst([code, wrongCode]), summary: summaryOf(scope, verdict, first.metrics, first.metrics.default_top5, comparison.wrong) };
+}
+
+/** Spending of the stage c client so far: what a variant added is the difference around its measure. */
+interface Spend {
+  calls: number;
+  cacheHits: number;
+  unmetered: number;
+  input: number;
+  output: number;
+  /** The guard's booked tokens; the dry run's ceiling tokens. */
+  booked: number;
+}
+
+type StageCClient = JevGuard | DryRunJev;
+
+function spendOf(client: StageCClient): Spend {
+  if (client instanceof DryRunJev) return { calls: client.calls, cacheHits: client.cacheHits, unmetered: 0, input: 0, output: 0, booked: client.ceilingTokens };
+  const t = client.totals;
+  return { calls: t.calls, cacheHits: client.cacheHits, unmetered: t.unmeteredCalls, input: t.inputTokens, output: t.outputTokens, booked: t.bookedTokens };
+}
+
+function addSpend(to: Spend, before: Spend, after: Spend): void {
+  for (const key of Object.keys(to) as (keyof Spend)[]) to[key] += after[key] - before[key];
+}
+
+/**
+ * One pseudonym table per measured case (variant D): a case asks with its text at its moment, once with proposals and
+ * once as an agent's default request; both searches, every candidate and every call of them share the table, the
+ * next case starts a new one. Never one table per text, never one over the whole run.
+ */
+function caseTables(): { current: () => PseudonymTable; per: (port: UseSearchPort) => UseSearchPort } {
+  let key: string | null = null;
+  let table = new PseudonymTable();
+  return {
+    current: () => table,
+    per: (port) => ({
+      search(scope, text, purpose, now, proposals) {
+        const next = JSON.stringify([scope, text, purpose, now.toISOString()]);
+        if (next !== key) {
+          key = next;
+          table = new PseudonymTable();
+        }
+        return port.search(scope, text, purpose, now, proposals);
+      },
+    }),
+  };
+}
+
+/** The run copy's config with the scope's `search_order` of the variant: production as the server's default, pool as #592. */
+function withOrder(config: Config, scope: string, order: SearchOrder): Config {
+  return { ...config, scopes: config.scopes.map((entry) => (entry.name === scope ? { ...entry, search_order: order } : entry)) };
+}
+
+interface VariantResult {
+  run: VariantRun;
+  first: UseNumbers;
+  differs: number;
+  judged: UseVerdicts;
+  stageC: Record<string, number>;
+  spend: Spend;
+}
+
+const featuresCell = (run: VariantRun): string => run.features.join(",");
+
+/** The history lines of a scope that measured the same variant, features and request as `run`. */
+function sameVariant(entry: HistoryLine, run: VariantRun): boolean {
+  return entry.variant === run.variant && (entry.features ?? ["statement"]).join(",") === featuresCell(run) && entry.request === run.request;
+}
+
+/**
+ * Every variant of one scope on one run copy (SCHNITT §7.12), in two passes. Each pass starts the client's replay cache
+ * empty and runs the variants in order, so pool reads production's answers to the same bodies (T9 of #592) and a pass
+ * never reads the other's. Production and pool carry no probe: they run the server's stage c byte for byte.
+ */
+async function measureVariants(deps: RunDeps, scope: string, what: UseStages, log: Logger, fallbackAt: Date, cases: Parameters<typeof measureUse>[1], client: StageCClient, bestand: Bestand | null, runs: readonly VariantRun[]): Promise<{ results: VariantResult[]; held: Held | null; keptSha256: string }> {
+  const useDir = useDirOf(deps.evalDir);
+  return withCopy(deps, scope, what, log, cases, bestand, async ({ opened, config, kept, held }) => {
+    const measured = runs.map((run) => {
+      const variantConfig = withOrder(config, scope, searchOrderOf(run.variant));
+      const cases = caseTables();
+      const c = useStageC(variantConfig, client, opened.ops, log, probeOf(run.variant, run.features, run.request, cases.current));
+      const stageC: Record<string, number> = {};
+      const search = cases.per(tallied(useSearchPort(opened.db, { config: variantConfig, b: opened.b, c, log }), stageC));
+      const spend: Spend = { calls: 0, cacheHits: 0, unmetered: 0, input: 0, output: 0, booked: 0 };
+      return { run, stageC, spend, ports: { search, quotes: useQuotePort(opened.db), record: useRecordPort(opened.db), vectorsMissing: opened.vectorsMissing }, passes: [] as UseMeasure[] };
+    });
+    const stopped = (): UseRunError | null => client.stopped;
+    const stop = (): boolean => stopped() !== null;
+    for (let pass = 0; pass < 2; pass += 1) {
+      client.newPass();
+      for (const m of measured) {
+        const before = spendOf(client);
+        m.passes.push(await measureUse(scope, kept, m.ports, fallbackAt, true, stop, true));
+        addSpend(m.spend, before, spendOf(client));
+      }
+    }
+    const why = stopped();
+    if (why !== null) throw why;
+    const results = measured.map((m): VariantResult => {
+      const [first, second] = m.passes;
+      if (first?.ok !== true || second?.ok !== true) throw new UseRunError("stage-b-missing", `scope ${scope}: stage b did not run for every search`);
+      const without = Object.entries(m.stageC).filter(([state]) => state !== "ran");
+      if (without.length > 0) throw new UseRunError("stage-c-missing", `scope ${scope}: stage c did not run for every search of ${m.run.variant}: ${JSON.stringify(Object.fromEntries(without))}`);
+      const shown = historyOf(useDir, scope).filter(({ entry }) => sameVariant(entry, m.run)).at(-1)?.entry;
+      return { run: m.run, first: first.numbers, differs: rankingDiffs(first.numbers, second.numbers), judged: judgeShown(opened.db, shown?.v === 2 ? shown.unconfirmed_refs : []), stageC: m.stageC, spend: m.spend };
+    });
+    return { results, held, keptSha256: keptSha256Of(kept) };
+  });
+}
+
+const firstCells = (heads: FirstHeads): string => `rank1_confirmed=${String(heads.confirmed)} rank1_unconfirmed_marked=${String(heads.unconfirmed_marked)} rank1_unconfirmed_unmarked=${String(heads.unconfirmed_unmarked)}`;
+
+/** Numbers only, per variant and case group: relevance with proposals, the rank-1 head of the default request, the negative cases. */
+/**
+ * What the server shows unasked for each mail case, against production's: cases, cases with a head shown, heads shown,
+ * cases whose answer abstained (every head below the proactive threshold; the best one stays, marked weak, Q10), cases
+ * whose shown set equals production's (`-` without production in the run). Ruben's criterion „proaktive Schwellen
+ * bleiben wie vereinbart“.
+ */
+function proactiveLine(head: string, n: UseNumbers, production: UseNumbers | undefined): string {
+  const ids = Object.keys(n.proactive);
+  const shown = ids.filter((id) => (n.proactive[id] ?? []).length > 0).length;
+  const heads = ids.reduce((sum, id) => sum + (n.proactive[id] ?? []).length, 0);
+  const setOf = (refs: readonly string[] | undefined): string => JSON.stringify([...(refs ?? [])].sort());
+  const same = production === undefined ? "-" : String(ids.filter((id) => setOf(n.proactive[id]) === setOf(production.proactive[id])).length);
+  return `${head} group=mail proactive cases=${String(ids.length)} shown=${String(shown)} heads_shown=${String(heads)} abstained=${String(n.proactive_abstained.length)} same_as_production=${same}`;
+}
+
+function groupLines(scope: string, run: VariantRun, n: UseNumbers, production: UseNumbers | undefined): string[] {
+  const head = `${scope} variant=${run.variant}`;
+  const neg = n.groups.negative;
+  return [
+    `${head} group=frage cases=${String(n.cases.question)} top1=${frac(n.by_art.question.top1)} top5=${frac(n.by_art.question.top5)} ${firstCells(n.groups.first.question)}`,
+    `${head} group=mail cases=${String(n.cases.mail)} top1=${frac(n.by_art.mail.top1)} top5=${frac(n.by_art.mail.top5)} ${firstCells(n.groups.first.mail)}`,
+    `${head} group=negativ cases=${String(n.cases.negative)} with_head=${String(neg.with_head)} scored_head=${String(neg.scored_head)} abstained=${String(neg.abstained)} below_reranker_threshold=${String(neg.below_reranker_threshold)} coverage_covered=${String(neg.coverage.covered)} coverage_partial=${String(neg.coverage.partial)} coverage_none=${String(neg.coverage.none)}`,
+    proactiveLine(head, n, production),
+  ];
+}
+
+const variantCells = (run: VariantRun): string => `variant=${run.variant} features=${featuresCell(run)} request=${run.request ?? "none"}`;
+
+async function runVariantScope(deps: RunDeps, scope: string, what: UseStages, log: Logger, client: StageCClient, bestand: Bestand | null, runs: readonly VariantRun[]): Promise<ScopeResult[]> {
+  const started = performance.now();
+  const useDir = useDirOf(deps.evalDir);
+  const scopeDir = join(useDir, scope);
+  const loaded = loadUseCases(deps.evalDir, scope);
+  const meta = readFrozenMeta(scopeDir, scope);
+  const frozen = join(scopeDir, FROZEN_FILE);
+  if (meta === null || !existsSync(frozen)) throw new UseRunError("frozen-missing", `scope ${scope}: no frozen copy; run freeze first`);
+  if (sha256Of(frozen) !== meta.sha256) throw new UseRunError("frozen-missing", `scope ${scope}: ${FROZEN_FILE} does not match frozen.json; freeze again`);
+  const { results, held, keptSha256 } = await measureVariants(deps, scope, what, log, new Date(meta.frozen_at), loaded.file.cases, client, bestand, runs);
+  if (client instanceof DryRunJev) {
+    for (const { run, spend } of results) {
+      deps.out(`${scope} dry ${variantCells(run)} calls=${String(spend.calls)} cache_hits=${String(spend.cacheHits)} ceiling_tokens=${String(spend.booked)} usd_ceiling=${jevUsd(client.model, spend.booked).toFixed(5)}`);
+    }
+    return [];
+  }
+  const bestandNumbers = bestand === null || held === null ? undefined : {
+    stand_utc: bestand.standUtc,
+    gesperrt_aussagen: held.rules,
+    gesperrt_quellen: held.sources,
+    nicht_vorhanden_aussagen: held.absentRules,
+    nicht_vorhanden_quellen: held.absentSources,
+    fassung_fehlt_aussagen: held.versionRules,
+    fassung_fehlt_quellen: held.versionSources,
+    veraltet_aussagen: held.outdatedRules,
+    veraltet_quellen: held.outdatedSources,
+    faelle_ausgenommen: held.casesLeftOut,
+  };
+  if (bestandNumbers !== undefined) deps.out(`${scope} bestand gesperrt_aussagen=${String(bestandNumbers.gesperrt_aussagen)} gesperrt_quellen=${String(bestandNumbers.gesperrt_quellen)} nicht_vorhanden_aussagen=${String(bestandNumbers.nicht_vorhanden_aussagen)} nicht_vorhanden_quellen=${String(bestandNumbers.nicht_vorhanden_quellen)} fassung_fehlt_aussagen=${String(bestandNumbers.fassung_fehlt_aussagen)} fassung_fehlt_quellen=${String(bestandNumbers.fassung_fehlt_quellen)} veraltet_aussagen=${String(bestandNumbers.veraltet_aussagen)} veraltet_quellen=${String(bestandNumbers.veraltet_quellen)} faelle_ausgenommen=${String(bestandNumbers.faelle_ausgenommen)}`);
+  const durationMs = Math.round(performance.now() - started);
+  const baseline = readBaseline(scopeDir, scope);
+  const production = results.find((result) => result.run.variant === "production")?.first;
+  return results.map(({ run, first, differs, judged, stageC, spend }): ScopeResult => {
+    const variantOf = { variant: run.variant, features: [...run.features], ...(run.request === undefined ? {} : { request: run.request }) };
+    const measured: Measured = { cases_sha256: loaded.sha256, kept_sha256: keptSha256, frozen_sha256: meta.sha256, stages: what.stages, model: what.model, jev_model: what.jevModel, metrics: first.metrics, top5_hits: first.top5_hits, unconfirmed_wrong: judged.unconfirmed_wrong, ...variantOf };
+    const comparison = compareUse(measuredOf(baseline, keptSha256Of(loaded.file.cases)), measured);
+    // a network model scores: differing passes are reported as rank_differs, never unstable
+    const verdict = comparison.verdict;
+    const jev: JevNumbers = { calls: spend.calls, unmetered_calls: spend.unmetered, input_tokens: spend.input, output_tokens: spend.output, usd: jevUsd(client.model, spend.booked), stage_c: stageC, rank_differs: differs, cache_hits: spend.cacheHits };
+    const { commit, dirty } = deps.commit();
+    appendHistory(useDir, {
+      v: 2,
+      at: deps.now().toISOString(),
+      scope,
+      commit,
+      dirty,
+      cases_sha256: loaded.sha256,
+      kept_sha256: keptSha256,
+      frozen_sha256: meta.sha256,
+      stages: what.stages,
+      model: what.model,
+      jev_model: what.jevModel,
+      cases: first.cases,
+      metrics: first.metrics,
+      reported: { by_art: first.by_art, ...first.reported, ...judged, duration_ms: durationMs, jev, ...(bestandNumbers === undefined ? {} : { bestand: bestandNumbers }) },
+      verdict,
+      changed: comparison.changed,
+      top5_hits: first.top5_hits,
+      unconfirmed_refs: first.unconfirmed_refs,
+      wrong_verdict: comparison.wrong,
+      ...variantOf,
+    });
+    deps.out(`${numbersLine(scope, verdict, comparison.wrong, what, first, judged, durationMs)} ${variantCells(run)}`);
+    for (const line of groupLines(scope, run, first, production)) deps.out(line);
+    deps.out(`${scope} jev ${variantCells(run)} calls=${String(spend.calls)} cache_hits=${String(spend.cacheHits)} unmetered_calls=${String(spend.unmetered)} input_tokens=${String(spend.input)} output_tokens=${String(spend.output)} usd=${jev.usd.toFixed(5)} rank_differs=${String(differs)} stage_c=${JSON.stringify(stageC)}`);
+    const code = { ok: EXIT.ok, drift: EXIT.ok, loud: EXIT.loud, "no-baseline": EXIT.noBaseline }[verdict];
+    const wrongCode = comparison.wrong === "loud" ? EXIT.loud : EXIT.ok;
+    return { code: worst([code, wrongCode]), summary: `${summaryOf(scope, verdict, first.metrics, first.metrics.default_top5, comparison.wrong)} variant=${run.variant} features=${featuresCell(run)}` };
+  });
+}
+
+/**
+ * `run --stages abc --variant …` (SCHNITT §7.12): the release check before anything, the client (no key in a dry run),
+ * the bestand list of every scope for every variant, the dry run included, then every scope's variants on one copy.
+ */
+async function runVariants(deps: RunDeps, only: string | undefined, what: Extract<UseStages, { stages: "abc" }>, paths: ReadonlyMap<string, string>, runs: readonly VariantRun[], request: string | undefined, dryRun: boolean): Promise<number> {
+  const useDir = useDirOf(deps.evalDir);
+  checkPrivateDir(deps.evalDir, "the eval directory");
+  checkPrivateDir(useDir, "nutzen/");
+  const scopes = only === undefined ? useScopes(deps.evalDir) : [only];
+  if (scopes.length === 0) {
+    deps.err("error=usage no scope below nutzen/ holds cases.json");
+    return EXIT.usage;
+  }
+  releaseCheck({ variants: [...new Set(runs.map((run) => run.variant))], features: [...new Set(runs.flatMap((run) => run.features))], request, scopes, dryRun });
+  const client: StageCClient = dryRun ? new DryRunJev(what.jevModel) : jevGuardOf(deps, what.jevModel, what.capUsd);
+  removeStaleRuns(useDir, deps.now());
+  for (const scope of paths.keys()) if (!scopes.includes(scope)) throw new UseRunError("usage", `--bestand names scope ${scope}, which this run does not measure`);
+  const stocks = new Map<string, Bestand>();
+  const refusals: ScopeResult[] = [];
+  for (const scope of scopes) {
+    try {
+      stocks.set(scope, bestandOf(deps, useDir, scope, paths.get(scope)));
+    } catch (error) {
+      refusals.push({ code: failure(deps, scope, error), summary: `${scope} fehler ${errorCode(error)}` });
+    }
+  }
+  if (refusals.length > 0) {
+    for (const refusal of refusals) deps.out(refusal.summary);
+    return worst(refusals.map((refusal) => refusal.code));
+  }
+  const log = new CountingLogger();
+  const results: ScopeResult[] = [];
+  for (const scope of scopes) {
+    try {
+      results.push(...(await runVariantScope(deps, scope, what, log, client, stocks.get(scope) ?? null, runs)));
+    } catch (error) {
+      results.push({ code: failure(deps, scope, error), summary: `${scope} fehler ${errorCode(error)}` });
+    }
+  }
+  for (const [key, n] of [...log.counts].sort()) deps.err(`event ${key}=${String(n)}`);
+  for (const result of results) deps.out(result.summary);
+  if (client instanceof DryRunJev) deps.out(`dry total usd_ceiling=${client.usd.toFixed(5)} max_usd=${String(what.capUsd)} fits=${client.usd <= what.capUsd ? "yes" : "no"}`);
+  else deps.out(costLine(client));
+  return worst(results.map((result) => result.code));
 }
 
 /** What this scope's two passes added to the guard's totals. */
@@ -486,7 +770,21 @@ async function dispatch(argv: readonly string[], deps: RunDeps): Promise<number>
   const { values, positionals } = parseArgs({
     args: argv[0] === "--" ? argv.slice(1) : [...argv],
     allowPositionals: true,
-    options: { scope: { type: "string" }, from: { type: "string" }, "from-line": { type: "string" }, stages: { type: "string" }, model: { type: "string" }, "jev-model": { type: "string" }, "max-usd": { type: "string" }, bestand: { type: "string", multiple: true }, last: { type: "string" } },
+    options: {
+      scope: { type: "string" },
+      from: { type: "string" },
+      "from-line": { type: "string" },
+      stages: { type: "string" },
+      model: { type: "string" },
+      "jev-model": { type: "string" },
+      "max-usd": { type: "string" },
+      bestand: { type: "string", multiple: true },
+      last: { type: "string" },
+      variant: { type: "string" },
+      features: { type: "string" },
+      request: { type: "string" },
+      "dry-run": { type: "boolean" },
+    },
   });
   const [command, sub] = positionals;
   if (command === "freeze" && positionals.length === 1) {
@@ -498,7 +796,14 @@ async function dispatch(argv: readonly string[], deps: RunDeps): Promise<number>
   }
   if (command === "run" && positionals.length === 1) {
     const what = stagesOf(values.stages, values.model, values["jev-model"], values["max-usd"]);
-    return run(deps, scopeArg(values.scope, false), what, bestandPaths(values.bestand, what.stages));
+    const variantFlags = values.variant !== undefined || values.features !== undefined || values.request !== undefined || values["dry-run"] === true;
+    if (!variantFlags) return run(deps, scopeArg(values.scope, false), what, bestandPaths(values.bestand, what.stages));
+    if (what.stages !== "abc") throw new UseRunError("usage", "--variant, --features, --request and --dry-run need --stages abc");
+    if (values.variant === undefined) throw new UseRunError("usage", "--features, --request and --dry-run need --variant");
+    const variants = parseVariants(values.variant);
+    if ((values.features !== undefined || values.request !== undefined) && !variants.includes("jev-only")) throw new UseRunError("usage", "--features and --request belong to jev-only");
+    const runs = variantRuns(variants, parseFeatureSets(values.features), values.request);
+    return runVariants(deps, scopeArg(values.scope, false), what, bestandPaths(values.bestand, what.stages), runs, values.request, values["dry-run"] === true);
   }
   if (command === "report" && positionals.length === 1) {
     const last = values.last ?? "10";

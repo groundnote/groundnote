@@ -30,6 +30,15 @@ export interface Measured {
   top5_hits: readonly string[];
   /** Person verdicts on the previous run's unconfirmed heads (§17.8); null where none were read. */
   unconfirmed_wrong: Fraction | null;
+  /** The variant of stage c (SCHNITT §7.12); absent: `production`, features `["statement"]`, no request. */
+  variant?: string | undefined;
+  features?: readonly string[] | undefined;
+  request?: string | undefined;
+}
+
+/** A baseline holds only for the same variant, features and request; absent is production as the server runs. */
+function variantKey(m: Measured): string {
+  return JSON.stringify([m.variant ?? "production", m.features ?? ["statement"], m.request ?? null]);
 }
 
 export type Verdict = "ok" | "drift" | "loud" | "no-baseline";
@@ -65,6 +74,7 @@ export const MIN_JUDGED = 20;
 
 export function validFor(baseline: Measured, run: Measured): boolean {
   if (baseline.kept_sha256 === null || baseline.kept_sha256 !== run.kept_sha256) return false;
+  if (variantKey(baseline) !== variantKey(run)) return false;
   return baseline.cases_sha256 === run.cases_sha256 && baseline.frozen_sha256 === run.frozen_sha256 && baseline.stages === run.stages && baseline.model === run.model && baseline.jev_model === run.jev_model;
 }
 

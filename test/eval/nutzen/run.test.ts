@@ -42,14 +42,14 @@ function addSource(db: Db, scope: string, id: string, text: string): void {
 }
 
 /** A closed scope file (`acme`) with one mail and one confirmed statement from it; with `proposal` also a classified proposal. */
-function sourceFile(proposal = false, scope = "acme", more = 0): string {
+function sourceFile(proposal = false, scope = "acme", more = 0, sender = "einkauf@example.org"): string {
   const dataDir = tempDir("groundnote-nutzen-src-");
-  const stores = openStores(dataDir);
+  const stores = openStores(dataDir, [scope]);
   stores.scopes.create(scope);
   const db = stores.scopes.open(scope);
   const request = SourceRequest.parse({
     scope,
-    source: { kind: "mail", id: MAIL, title: "Haken", occurred_at: "2026-03-12T09:00:00Z", sender: "einkauf@example.org", thread: null, link: null },
+    source: { kind: "mail", id: MAIL, title: "Haken", occurred_at: "2026-03-12T09:00:00Z", sender, thread: null, link: null },
     text: `Hallo,\n\n${QUOTE}.\n\n${PROPOSED_QUOTE}.\n\nGruß`,
     attachments: [],
   });
@@ -128,6 +128,21 @@ const versionsOf = (dir: string, scope: string): string[] =>
   );
 
 /**
+ * The highest version of every rule and source of the frozen file, keyed by the same pair as `vorhanden`:
+ * `rule/<id>@<created_at>`, `source/<id>@<fetched_at>` (a source without `source_version` is 1).
+ */
+const highestOf = (dir: string, scope: string): [string, number][] =>
+  frozenTexts(
+    dir,
+    scope,
+    `SELECT 'rule/' || r.id || '@' || r.created_at || '=' || (SELECT max(v.version) FROM rule_version v WHERE v.rule_id = r.id) FROM rule r
+     UNION ALL SELECT 'source/' || s.id || '@' || s.fetched_at || '=' || coalesce((SELECT max(v.version) FROM source_version v WHERE v.source_id = s.id), 1) FROM source s`,
+  ).map((line) => [line.slice(0, line.lastIndexOf("=")), Number(line.slice(line.lastIndexOf("=") + 1))]);
+
+/** The `highestOf` key of a source of the frozen file: `source/<id>@<fetched_at>`. */
+const sourcePairOf = (dir: string, scope: string, id: string): string => highestOf(dir, scope).find(([key]) => key.startsWith(`source/${id}@`))?.[0] ?? `source/${id}@missing`;
+
+/**
  * What `groundnote-lesen bestand <scope> <seit>` prints, in a 700 directory as a 600 file: written a minute before the
  * run's clock, reaching back before the copy's data state, bound to `bereich` (default the scope; null: no such line),
  * blocking the targets given, holding `present` (default every rule and source of the frozen copy), with `extra`
@@ -142,11 +157,13 @@ function bestandFile(
     seit?: number;
     bereich?: string | null;
     /** `bestand.anzahl.*`; null leaves the line out. Default: as many blocked as given, the server ahead of every copy. */
-    counts?: { gesperrt?: number | null; vorhanden?: number | null; fassungen?: number | null; regeln?: number | null; quellen?: number | null; hoechste?: number | null };
+    counts?: { gesperrt?: number | null; vorhanden?: number | null; fassungen?: number | null; regeln?: number | null; quellen?: number | null; hoechste?: number | null; fassung_hoechste?: number | null };
     /** Pairs `rule/<id>@<created_at>`, `source/<id>@<fetched_at>` the server holds. */
     present?: readonly string[];
     /** Version pairs `rule/<id>#<version>@<changed_at>`, `source/<id>#<version>@<fetched_at>` (default all of the copy). */
     versions?: readonly string[];
+    /** The server's highest version per `rule/<id>` or `source/<id>`, over the copy's own (null: no line for it). */
+    highest?: Readonly<Record<string, number | null>>;
     extra?: readonly string[];
     raw?: string;
   } = {},
@@ -157,11 +174,17 @@ function bestandFile(
   const bereich = opts.bereich === undefined ? scope : opts.bereich;
   const present = opts.present ?? pairsOf(dir, scope);
   const versions = opts.versions ?? versionsOf(dir, scope);
+  const highest = new Map(highestOf(dir, scope));
+  for (const [target, n] of Object.entries(opts.highest ?? {})) {
+    if (n === null) highest.delete(target);
+    else highest.set(target, n);
+  }
   const pick = (given: number | null | undefined, fallback: number): number | null => (given === undefined ? fallback : given);
   const counts: Record<string, number | null> = {
     gesperrt: pick(opts.counts?.gesperrt, opts.blocked?.length ?? 0),
     vorhanden: pick(opts.counts?.vorhanden, present.length),
     fassungen: pick(opts.counts?.fassungen, versions.length),
+    hoechste: pick(opts.counts?.fassung_hoechste, highest.size),
     regeln_vor_stichtag: pick(opts.counts?.regeln, 100),
     quellen_vor_stichtag: pick(opts.counts?.quellen, 100),
     regel_hoechste_nummer: pick(opts.counts?.hoechste, 100),
@@ -175,6 +198,7 @@ function bestandFile(
     ...(opts.blocked ?? []).map((id) => `bestand.gesperrt.${sha(id)}=1`),
     ...present.map((pair) => `bestand.vorhanden.${sha(pair)}=1`),
     ...versions.map((pair) => `bestand.fassung.${sha(pair)}=1`),
+    ...[...highest].map(([target, n]) => `bestand.hoechste.${sha(target)}=${String(n)}`),
     ...(opts.extra ?? []),
   ];
   writeFileSync(path, opts.raw ?? `${lines.join("\n")}\n`, { mode: 0o600 });
@@ -499,28 +523,28 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     // without a block the confirmed statement is sent: the filter below is what keeps it out
     expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
     expect(bodies(w)).toContain(CONFIRMED);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=0");
     w.sent.length = 0;
     // the server hashes the tombstone form `rule/<id>`: the bare id blocks nothing
     const bare = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["acme-0001", MAIL] })}`];
     expect(await main(["run", ...ABC, ...bare], w.deps)).toBe(2);
     expect(bodies(w)).toContain(CONFIRMED);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=0");
     w.sent.length = 0;
     const rule = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: ["rule/acme-0001"] })}`];
     expect(await main(["run", ...ABC, ...rule], w.deps)).toBe(2);
     expect(bodies(w)).not.toContain(CONFIRMED);
     // B4: the blocked statement comes from the case's expected source, so the case is left out as well
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=1 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=1");
     w.sent.length = 0;
     const source = ["--bestand", `acme=${bestandFile(w.dir, "acme", { blocked: [`source/${MAIL}`] })}`];
     // nothing is left to rerank: stage c counts as run, so no stage-c-missing
     expect(await main(["run", ...ABC, ...source], w.deps)).toBe(2);
     for (const text of [CONFIRMED, PROPOSED, QUOTE, "hooks"]) expect(bodies(w)).not.toContain(text);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=2 gesperrt_quellen=1 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=2 gesperrt_quellen=1 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=1");
     expect(w.out.at(-4)).toMatch(/^acme verdict=no-baseline .* cases\.question=0 cases\.mail=0 cases\.negative=1 /);
     const last = JSON.parse(history(w.dir).trim().split("\n").at(-1) ?? "") as { reported: { bestand?: unknown } };
-    expect(last.reported.bestand).toEqual({ stand_utc: NOW_S - 60, gesperrt_aussagen: 2, gesperrt_quellen: 1, nicht_vorhanden_aussagen: 0, nicht_vorhanden_quellen: 0, fassung_fehlt_aussagen: 0, fassung_fehlt_quellen: 0, faelle_ausgenommen: 1 });
+    expect(last.reported.bestand).toEqual({ stand_utc: NOW_S - 60, gesperrt_aussagen: 2, gesperrt_quellen: 1, nicht_vorhanden_aussagen: 0, nicht_vorhanden_quellen: 0, fassung_fehlt_aussagen: 0, fassung_fehlt_quellen: 0, veraltet_aussagen: 0, veraltet_quellen: 0, faelle_ausgenommen: 1 });
     // the frozen file is untouched: its hash still matches frozen.json, and an empty list sends the statements again
     w.sent.length = 0;
     expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
@@ -642,7 +666,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await run(all.filter((pair) => !late(pair)))).toBe(2);
     expect(w.sent.length).toBeGreaterThan(0);
     expect(variants()).toEqual([]);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=10 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=10 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=0");
     // the same numbers on the server with another creation time are other rules
     w.sent.length = 0;
     expect(await run(all.map((pair) => (late(pair) ? pair.replace(/@.*$/, "@2026-12-01T09:00:00Z") : pair)))).toBe(2);
@@ -652,7 +676,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     w.sent.length = 0;
     expect(await run(all.filter((pair) => !pair.startsWith("source/")))).toBe(2);
     expect(bodies(w)).not.toContain("black hooks");
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=120 nicht_vorhanden_quellen=2 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=120 nicht_vorhanden_quellen=2 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=1");
   });
 
   it("S9 (T1): a rule whose row pair the server holds but not one of its versions is withheld whole", async () => {
@@ -668,7 +692,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await run({ present: all, versions: versions.filter((pair) => !second.includes(pair)) })).toBe(2);
     expect(variants()).not.toContain("variant 115.");
     expect(variants().length).toBeGreaterThan(0);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=0");
   });
 
   it("S9 (T2): a case whose expected statement is withheld only by the positive list is left out", async () => {
@@ -676,7 +700,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     const present = pairsOf(w.dir, "acme").filter((pair) => !pair.startsWith("rule/acme-0001@"));
     expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { present })}`], w.deps)).toBe(2);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=1 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=1 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=1");
     expect(w.out.at(-4)).toMatch(/ cases\.question=0 cases\.mail=0 cases\.negative=1 /);
   });
 
@@ -696,7 +720,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(versions.filter((pair) => pair.startsWith(`source/${odd}#2@`) && /\.\d{3}Z$/.test(pair))).toHaveLength(1);
     expect(pairsOf(w.dir, "acme").filter((pair) => pair.startsWith(`source/${odd}@`))).toHaveLength(1);
     expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 faelle_ausgenommen=0");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=0");
   });
 
   it("S10: a source whose row pair the server holds but not its version 2 is withheld with its statements and its case", async () => {
@@ -733,7 +757,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await main(["run", ...ABC, "--bestand", `acme=${list}`], w.deps)).toBe(2);
     expect(bodies(w)).toContain("variant other.");
     for (const text of ["Ask for the delivery time of black hooks first.", "Zweite Fassung", QUOTE, "Hallo"]) expect(bodies(w)).not.toContain(text);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=1 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=1 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=1");
     expect(w.out.at(-4)).toMatch(/ cases\.question=1 cases\.mail=0 cases\.negative=1 /);
   });
 
@@ -836,7 +860,7 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
     const versions = versionsOf(w.dir, "acme").filter((pair) => !pair.startsWith("rule/acme-0001#2@"));
     expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { versions })}`], w.deps)).toBe(2);
-    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=0 faelle_ausgenommen=1");
+    expect(w.out.at(-5)).toBe("acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=1 fassung_fehlt_quellen=0 veraltet_aussagen=0 veraltet_quellen=0 faelle_ausgenommen=1");
   });
 
   it("B2: lists swapped between two scopes are refused (69) before any call", async () => {
@@ -879,5 +903,225 @@ describe("eval:nutzen run --stages abc against the server's bestand list (SCHNIT
     expect(w.sent).toEqual([]);
     expect(w.err).toContainEqual(expect.stringMatching(/^acme error=cost-cap /));
     expect(w.out.at(-1)).toBe("jev total jev_model=jev-1.16.0 calls=0 unmetered_calls=0 input_tokens=0 booked_tokens=0 usd=0.00000 max_usd=1e-7");
+  });
+});
+
+describe("eval:nutzen run --variant (SCHNITT §7.12, F6)", () => {
+  const PROPOSAL = "Black hooks come from the warehouse in Hamburg.";
+  const variantLines = (w: World): string[] => w.out.filter((line) => line.includes(' variant='));
+
+  it("--variant, --features, --request and --dry-run need --stages abc; an unknown variant or feature is refused (64)", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    for (const extra of [["--variant", "pool"], ["--features", "statement"], ["--request", "purpose-stated"], ["--dry-run"]]) expect(await main(["run", ...AB, ...extra], w.deps), extra.join(" ")).toBe(64);
+    expect(await main(["run", ...abcOf(w), "--variant", "prod"], w.deps)).toBe(64);
+    expect(await main(["run", ...abcOf(w), "--variant", "jev-only", "--features", "statement,colour", "--dry-run"], w.deps)).toBe(64);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("every variant needs --bestand, the dry run too: bestand-refused (69) before any copy or call", async () => {
+    for (const variants of ["production", "pool", "jev-only", "production,pool,jev-only"]) {
+      for (const dry of [[], ["--dry-run"]]) {
+        const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+        expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+        expect(await main(["run", ...ABC, "--variant", variants, ...dry], w.deps), `${variants} ${dry.join("")}`).toBe(69);
+        expect(w.err).toContainEqual(expect.stringMatching(/^privat error=bestand-refused /));
+        expect([w.sent, w.runDirModes]).toEqual([[], []]);
+      }
+    }
+  });
+
+  it("jev-only outside privat and sylvester-ug and an unreleased request end release-missing (69) before any copy; the dry run is excepted", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile(true)], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w), "--variant", "jev-only"], w.deps)).toBe(69);
+    expect(w.err).toContainEqual(expect.stringMatching(/^- error=release-missing /));
+    expect(await main(["run", ...abcOf(w), "--variant", "jev-only", "--request", "purpose-stated"], w.deps)).toBe(69);
+    expect(w.err.at(-1)).toMatch(/^- error=release-missing request purpose-stated /);
+    // a request belongs to jev-only: with production alone it is a usage error
+    expect(await main(["run", ...abcOf(w), "--variant", "production", "--request", "purpose-stated"], w.deps)).toBe(64);
+    expect([w.sent, w.runDirModes]).toEqual([[], []]);
+    expect(await main(["run", ...abcOf(w), "--variant", "jev-only", "--request", "purpose-stated", "--dry-run"], w.deps)).toBe(0);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("the dry run reads no key, sends nothing, writes no history and gives calls, cache hits, ceiling tokens and USD per variant", async () => {
+    const w = world(undefined, null, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "production,pool,jev-only", "--dry-run"], w.deps)).toBe(0);
+    expect(w.sent).toEqual([]);
+    expect(existsSync(join(w.dir, "nutzen", "verlauf.jsonl"))).toBe(false);
+    const dry = w.out.filter((line) => line.startsWith("privat dry "));
+    expect(dry.map((line) => /variant=(\S+)/.exec(line)?.[1])).toEqual(["production", "pool", "jev-only"]);
+    for (const line of dry) expect(line).toMatch(/^privat dry variant=\S+ features=\S+ request=\S+ calls=\d+ cache_hits=\d+ ceiling_tokens=\d+ usd_ceiling=\d+\.\d{5}$/);
+    // pool sends the same bodies as production (T9): within a pass every one is a cache hit
+    expect(dry[1]).toMatch(/ calls=0 cache_hits=[1-9]\d* /);
+    expect(w.out.at(-1)).toMatch(/^dry total usd_ceiling=\d+\.\d{5} max_usd=0\.25 fits=yes$/);
+  });
+
+  it("production and pool run without a probe and jev-only with visible and the statement alone: only jev-only sends the proposal", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "production,pool"], w.deps)).toBe(2);
+    expect(w.sent.some((sent) => sent.body.includes(PROPOSAL))).toBe(false);
+    const before = w.sent.length;
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "jev-only"], w.deps)).toBe(2);
+    expect(w.sent.slice(before).some((sent) => sent.body.includes(PROPOSAL))).toBe(true);
+    expect(w.sent.slice(before).every((sent) => !sent.body.includes("source: ") && !sent.body.includes("quote: "))).toBe(true);
+  });
+
+  it("numbers per variant and case group only, one history line per variant with variant, features and request; a baseline holds for the same three", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "production,pool,jev-only"], w.deps)).toBe(2);
+    const lines = variantLines(w);
+    for (const variant of ["production", "pool", "jev-only"]) {
+      expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^privat variant=${variant} group=frage cases=1 top1=\\d/1 top5=\\d/1 rank1_confirmed=\\d+ rank1_unconfirmed_marked=\\d+ rank1_unconfirmed_unmarked=0$`)));
+      expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^privat variant=${variant} group=mail cases=0 `)));
+      expect(lines).toContainEqual(expect.stringMatching(new RegExp(`^privat variant=${variant} group=negativ cases=1 with_head=\\d+ scored_head=\\d+ abstained=\\d+ below_reranker_threshold=\\d+ coverage_covered=\\d+ coverage_partial=\\d+ coverage_none=\\d+$`)));
+    }
+    for (const line of [...w.out, ...w.err]) {
+      expect(line).not.toContain(QUOTE);
+      expect(line).not.toContain(MAIL);
+      expect(line).not.toMatch(/privat-000\d/);
+    }
+    const entries = history(w.dir).trim().split("\n").map((line) => JSON.parse(line) as { variant?: string; features?: string[]; request?: string });
+    expect(entries.map((e) => [e.variant, e.features, e.request])).toEqual([
+      ["production", ["statement"], undefined],
+      ["pool", ["statement"], undefined],
+      ["jev-only", ["statement"], undefined],
+    ]);
+    // the last line (jev-only) becomes the baseline: it holds for jev-only, not for pool
+    expect(await main(["baseline", "set", "--scope", "privat"], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "pool,jev-only"], w.deps)).toBe(2);
+    const verdicts = w.out.filter((line) => line.startsWith("privat verdict=")).slice(-2);
+    expect(verdicts.map((line) => /variant=(\S+)/.exec(line)?.[1])).toEqual(["pool", "jev-only"]);
+    expect(verdicts[0]).toMatch(/verdict=no-baseline/);
+    expect(verdicts[1]).toMatch(/verdict=ok/);
+  });
+
+  it("proactive: per variant the mail cases whose default request for the message shows a head, at the server's proactive threshold", async () => {
+    const proactive = async (score: number): Promise<string[]> => {
+      const w = world(undefined, KEY, jevAnswer("jev-1.16.0", () => score), ["privat"]);
+      // one incoming mail that the confirmed statement answers
+      const cases = { version: 1, scope: "privat", cases: [{ id: "gu-fixture-mail", art: "mail", text: QUESTION, expected: [{ quote: QUOTE, source: { id: MAIL, title: "Haken" } }] }] };
+      writeFileSync(join(w.dir, "nutzen", "privat", "cases.json"), JSON.stringify(cases), { mode: 0o600 });
+      expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+      expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "production,pool,jev-only"], w.deps)).toBe(2);
+      return w.out.filter((line) => line.includes(" group=mail proactive "));
+    };
+    // 0.9 passes the proactive threshold of 0.5: the statement and the proposal it never saw are shown, as in production
+    const above = await proactive(0.9);
+    expect(above).toEqual(["production", "pool", "jev-only"].map((v) => `privat variant=${v} group=mail proactive cases=1 shown=1 heads_shown=2 abstained=0 same_as_production=1`));
+    // 0.4 passes the lookup threshold of 0.3, not the proactive one: production and pool keep the best head marked weak
+    // (Q10) with the proposal stage c never saw, without abstaining; jev-only scored the proposal too and drops it
+    const between = await proactive(0.4);
+    expect(between).toEqual([
+      "privat variant=production group=mail proactive cases=1 shown=1 heads_shown=2 abstained=0 same_as_production=1",
+      "privat variant=pool group=mail proactive cases=1 shown=1 heads_shown=2 abstained=0 same_as_production=1",
+      "privat variant=jev-only group=mail proactive cases=1 shown=1 heads_shown=1 abstained=0 same_as_production=0",
+    ]);
+  });
+
+  it("ablation: --features takes sets apart by ';', each a jev-only run of its own, each with its dry run line", async () => {
+    const w = world(undefined, null, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    const sets = "statement,status;statement,source_type;statement,speaker_sender,date_validity,superseded";
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "jev-only", "--features", sets, "--dry-run"], w.deps)).toBe(0);
+    expect(w.out.filter((line) => line.startsWith("privat dry ")).map((line) => /features=(\S+)/.exec(line)?.[1])).toEqual(["statement,status", "statement,source_type", "statement,speaker_sender,date_validity,superseded"]);
+    expect(w.sent).toEqual([]);
+  });
+
+  it("S4: a run with features beyond the statement holds no variant in clear text (64) before any copy or call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    const mixed: string[][] = [
+      ["--variant", "production,jev-only", "--features", "statement,status"],
+      ["--variant", "pool,jev-only", "--features", "statement,source_type"],
+      ["--variant", "jev-only", "--features", "statement;statement,status"],
+    ];
+    for (const extra of mixed) for (const dry of [[], ["--dry-run"]]) expect(await main(["run", ...abcOf(w, ["privat"]), ...extra, ...dry], w.deps), extra.join(" ")).toBe(64);
+    expect([w.sent, w.runDirModes]).toEqual([[], []]);
+  });
+
+  it("variant A: --features with a locked free text feature ends 64 before any copy or call, the dry run too", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    for (const features of ["statement,quote", "statement,details", "statement,context", "statement,subject_title", "statement,status;statement,quote"]) {
+      for (const dry of [[], ["--dry-run"]]) expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "jev-only", "--features", features, ...dry], w.deps), `${features} ${dry.join("")}`).toBe(64);
+    }
+    expect([w.sent, w.runDirModes]).toEqual([[], []]);
+  });
+
+  it("S4: with features beyond the statement, request, statement and every field go through the case's table: no name of it in any body", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat", 0, "Lena Beispiel <lena.beispiel@example.org>")], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "jev-only", "--features", "statement,speaker_sender,source_type,date_validity,status,superseded"], w.deps)).toBe(2);
+    expect(w.sent.length).toBeGreaterThan(0);
+    expect(w.sent.some((sent) => sent.body.includes("people: Person-"))).toBe(true);
+    for (const sent of w.sent) for (const name of ["Lena", "Beispiel", "lena.beispiel", "example.org"]) expect(sent.body).not.toContain(name);
+  });
+});
+
+describe("eval:nutzen run against the server's highest versions (SCHNITT §7.11, bestand.hoechste)", () => {
+  const bodies = (w: World): string => w.sent.map((sent) => sent.body).join("\n");
+  const STATEMENT = "Ask for the delivery time of black hooks first.";
+  const line = (aussagen: number, quellen: number, faelle: number): string =>
+    `acme bestand gesperrt_aussagen=0 gesperrt_quellen=0 nicht_vorhanden_aussagen=0 nicht_vorhanden_quellen=0 fassung_fehlt_aussagen=0 fassung_fehlt_quellen=0 veraltet_aussagen=${String(aussagen)} veraltet_quellen=${String(quellen)} faelle_ausgenommen=${String(faelle)}`;
+
+  it("a list without bestand.anzahl.hoechste, with another count, a target twice or a version 0 is refused (69) before any call", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const target = sourcePairOf(w.dir, "acme", MAIL);
+    const refusedLists: Parameters<typeof bestandFile>[2][] = [{ counts: { fassung_hoechste: null } }, { counts: { fassung_hoechste: 99 } }, { extra: [`bestand.hoechste.${sha(target)}=1`] }, { highest: { [target]: 0 } }];
+    for (const opts of refusedLists) {
+      expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", opts)}`], w.deps), JSON.stringify(opts)).toBe(69);
+      expect(w.err.at(-1)).toMatch(/^acme error=bestand-refused /);
+    }
+    expect(w.sent).toEqual([]);
+  });
+
+  it("equal versions are sent; a source the copy holds in version 1 while the server holds 2 is withheld with its statements and its case", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    expect(bodies(w)).toContain(STATEMENT);
+    expect(w.out.at(-5)).toBe(line(0, 0, 0));
+    w.sent.length = 0;
+    expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { highest: { [sourcePairOf(w.dir, "acme", MAIL)]: 2 } })}`], w.deps)).toBe(2);
+    for (const text of [STATEMENT, QUOTE]) expect(bodies(w)).not.toContain(text);
+    expect(w.out.at(-5)).toBe(line(1, 1, 1));
+  });
+
+  it("a rule the copy holds in version 2 while the server holds 3 is withheld with its case", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const [rule] = highestOf(w.dir, "acme").filter(([target]) => target.startsWith("rule/"));
+    expect(rule?.[1]).toBe(2);
+    expect(await main(["run", ...ABC, "--bestand", `acme=${bestandFile(w.dir, "acme", { highest: { [rule?.[0] ?? ""]: 3 } })}`], w.deps)).toBe(2);
+    expect(bodies(w)).not.toContain(STATEMENT);
+    expect(w.out.at(-5)).toBe(line(1, 0, 1));
+  });
+
+  it("a rule the server names no highest version for is withheld with its case (bestand.ts, missing pair)", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    expect(await main(["freeze", "--scope", "acme", "--from", sourceFile()], w.deps)).toBe(0);
+    const all = highestOf(w.dir, "acme");
+    const [rule] = all.filter(([target]) => target.startsWith("rule/"));
+    // null drops the line for this rule; bestand.anzahl.hoechste follows the list, one lower than the copy's pairs
+    const list = bestandFile(w.dir, "acme", { highest: { [rule?.[0] ?? ""]: null } });
+    expect(readFileSync(list, "utf8")).toContain(`bestand.anzahl.hoechste=${String(all.length - 1)}\n`);
+    expect(await main(["run", ...ABC, "--bestand", `acme=${list}`], w.deps)).toBe(2);
+    expect(bodies(w)).not.toContain(STATEMENT);
+    expect(w.out.at(-5)).toBe(line(1, 0, 1));
+  });
+
+  it("holds for every variant: an outdated source sends neither its statement nor its proposal under jev-only", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    const list = bestandFile(w.dir, "privat", { highest: { [sourcePairOf(w.dir, "privat", MAIL)]: 2 } });
+    expect(await main(["run", ...ABC, "--bestand", `privat=${list}`, "--variant", "production,pool,jev-only"], w.deps)).toBe(2);
+    for (const text of [STATEMENT, "Black hooks come from the warehouse in Hamburg.", QUOTE]) expect(bodies(w)).not.toContain(text);
+    expect(w.out).toContainEqual(expect.stringMatching(/^privat bestand .* veraltet_aussagen=2 veraltet_quellen=1 faelle_ausgenommen=1$/));
   });
 });

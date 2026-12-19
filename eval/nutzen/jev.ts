@@ -1,8 +1,10 @@
+import { createHash } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import type { Config } from "../../src/config/file.js";
 import type { OpsStore } from "../../src/db/ops-store.js";
 import type { Logger } from "../../src/log.js";
 import { jevAskBody, jevClient, jevRequestBody, type JevAsk, type JevAsker, type JevClient, type JevInput, type JevModel, type JevResult } from "../../src/search/rerank/jev-client.js";
+import type { StageCProbe } from "../../src/search/rerank/probe.js";
 import { RerankStage } from "../../src/search/rerank/stage-c.js";
 import { AnsweredModels, bodyCeilingTokens, bookedTokens, jevUsd } from "../semantic/jev-model.js";
 import { UseRunError } from "./instance.js";
@@ -33,6 +35,13 @@ export class JevGuard implements JevClient, JevAsker {
   /** Booked tokens plus the ceilings of the calls in flight. */
   #reserved = 0;
   #stopped: UseRunError | null = null;
+  /**
+   * Answers of this pass by SHA-256 of model and body, in memory only. One per pass: over both passes `rank_differs`
+   * would be 0 by construction and no longer measure JEV's own variance (SCHNITT.md §7.12).
+   */
+  #cache = new Map<string, JevResult>();
+  /** Calls answered from the cache: sent nothing, booked nothing. */
+  cacheHits = 0;
 
   constructor(
     readonly model: JevModel,
@@ -53,12 +62,32 @@ export class JevGuard implements JevClient, JevAsker {
     return jevUsd(this.model, this.totals.bookedTokens);
   }
 
+  /** The next pass starts with an empty cache. */
+  newPass(): void {
+    this.#cache = new Map();
+  }
+
   score(input: JevInput): Promise<JevResult> {
-    return this.#call(bodyCeilingTokens(jevRequestBody(this.model, input.query, input.statements)), () => this.#inner.score(input));
+    return this.#cached(jevRequestBody(this.model, input.query, input.statements), input.stillSendable, () => this.#inner.score(input));
   }
 
   ask(input: JevAsk): Promise<JevResult> {
-    return this.#call(bodyCeilingTokens(jevAskBody(this.model, input)), () => this.#inner.ask(input));
+    return this.#cached(jevAskBody(this.model, input), input.stillSendable, () => this.#inner.ask(input));
+  }
+
+  /** Within a pass the same body gets the same answer once more, unbooked: production and pool read one answer set. */
+  async #cached(body: string, stillSendable: () => boolean, send: () => Promise<JevResult>): Promise<JevResult> {
+    const key = createHash("sha256").update(`${this.model}\n${body}`).digest("hex");
+    const hit = this.#cache.get(key);
+    if (hit !== undefined && this.#stopped === null) {
+      // an item erased since the first answer withdraws the replay as it would the call (D472)
+      if (!stillSendable()) return REFUSED;
+      this.cacheHits += 1;
+      return { ...hit, usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } };
+    }
+    const result = await this.#call(bodyCeilingTokens(body), send);
+    if (result.ok) this.#cache.set(key, result);
+    return result;
   }
 
   async #call(ceiling: number, send: () => Promise<JevResult>): Promise<JevResult> {
@@ -86,9 +115,51 @@ export class JevGuard implements JevClient, JevAsker {
   }
 }
 
-/** Stage c as the server builds it (`src/main.ts`), with the guard as client and asker. */
-export function useStageC(config: Config, guard: JevGuard, ops: OpsStore, log: Logger): RerankStage {
+/**
+ * The client of `--dry-run`: reads no key and sends nothing. Every head scores 1 and the verdict too, so `cover` reads
+ * the full first ten: calls and ceilings are an upper bound of a real run.
+ */
+export class DryRunJev implements JevClient, JevAsker {
+  calls = 0;
+  ceilingTokens = 0;
+  /** As the guard's: a body seen in this pass is a hit and books nothing. */
+  cacheHits = 0;
+  readonly stopped = null;
+  #seen = new Set<string>();
+
+  constructor(readonly model: JevModel) {}
+
+  newPass(): void {
+    this.#seen = new Set();
+  }
+
+  get usd(): number {
+    return jevUsd(this.model, this.ceilingTokens);
+  }
+
+  score(input: JevInput): Promise<JevResult> {
+    return Promise.resolve(this.#answer(jevRequestBody(this.model, input.query, input.statements), input.statements.length));
+  }
+
+  ask(input: JevAsk): Promise<JevResult> {
+    return Promise.resolve(this.#answer(jevAskBody(this.model, input), input.items.length));
+  }
+
+  #answer(body: string, n: number): JevResult {
+    const key = createHash("sha256").update(`${this.model}\n${body}`).digest("hex");
+    if (this.#seen.has(key)) this.cacheHits += 1;
+    else {
+      this.#seen.add(key);
+      this.calls += 1;
+      this.ceilingTokens += bodyCeilingTokens(body);
+    }
+    return { ok: true, scores: Array.from({ length: n }, () => 1), usage: { calls: 0, unmeteredCalls: 0, inputTokens: 0, outputTokens: 0 } };
+  }
+}
+
+/** Stage c as the server builds it (`src/main.ts`), with the guard as client and asker; a probe only for jev-only (§7.12). */
+export function useStageC(config: Config, guard: JevGuard | DryRunJev, ops: OpsStore, log: Logger, probe?: StageCProbe): RerankStage {
   const reranker = config.search.reranker;
   if (!reranker.enabled) throw new UseRunError("usage", "stage c needs the reranker on in the config");
-  return new RerankStage({ reranker, scopes: config.scopes, client: guard, asker: guard, ops, zone: config.zone, now: () => new Date(), log });
+  return new RerankStage({ reranker, scopes: config.scopes, client: guard, asker: guard, ops, zone: config.zone, now: () => new Date(), log, ...(probe === undefined ? {} : { probe }) });
 }

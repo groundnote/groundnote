@@ -20,6 +20,10 @@ export interface UseHead {
   source: { kind: string; id: string; quote: string; redacted: boolean };
   /** `trust.level` of an entry head (architecture.md §17.2); null for a passage. */
   trust: TrustLevel | null;
+  /** The status of an entry head; null for a passage. Absent: not read (then `trust` stands in for it). */
+  status?: "confirmed" | "proposed" | "superseded" | null;
+  /** `rank.reranker`: the head's stage c score, null where c did not score it. Absent: not read. */
+  reranker?: number | null;
 }
 
 export interface UseSearchAnswer {
@@ -29,6 +33,10 @@ export interface UseSearchAnswer {
   stageB: string;
   /** `ran`, or `stages.c.state: reason` of the answer (as eval/semantic tallies it); codes and counts, never content. */
   stageC: string;
+  /** `abstained.reason` of the answer, null when it did not abstain (SCHNITT §7.12). Absent: not read. */
+  abstained?: string | null;
+  /** `coverage` of the answer. Absent: not read. */
+  coverage?: "covered" | "partial" | "none";
 }
 
 export interface UseSearchPort {
@@ -66,6 +74,23 @@ export interface UseCounts {
   negative: number;
 }
 
+/** The rank-1 head of the default request (SCHNITT §7.12): decided, or unconfirmed and marked as such, or unconfirmed unmarked (must stay 0). */
+export interface FirstHeads {
+  confirmed: number;
+  unconfirmed_marked: number;
+  unconfirmed_unmarked: number;
+}
+
+/** The negative cases (nothing expected) of a run, in counts (SCHNITT §7.12). */
+export interface NegativeNumbers {
+  with_head: number;
+  /** With a head stage c scored at or above its threshold. */
+  scored_head: number;
+  abstained: number;
+  below_reranker_threshold: number;
+  coverage: { covered: number; partial: number; none: number };
+}
+
 export interface UseNumbers {
   /** `question` and `mail` count positive cases; `negative` every case with nothing expected. */
   cases: UseCounts;
@@ -96,6 +121,16 @@ export interface UseNumbers {
   ranked_default: Record<string, string[]>;
   /** Refs of the unconfirmed or disputed top-5 heads of the default request, sorted and once: the next run reads their verdicts. */
   unconfirmed_refs: string[];
+  /** Per case group for the variant runs: the rank-1 head of the default request, and the negative cases. */
+  groups: { first: { question: FirstHeads; mail: FirstHeads }; negative: NegativeNumbers };
+  /**
+   * Per mail case, positive or negative: the refs of every head the server's answer to the message shows, the default
+   * request with `purpose: "message"` (stage c's proactive threshold, the same limit), in its order. Ruben's criterion
+   * „proaktive Schwellen bleiben wie vereinbart“: a variant compares its shown set with production's.
+   */
+  proactive: Record<string, string[]>;
+  /** The mail cases of `proactive` whose answer abstained (below the threshold, a weak head kept marked, Q10), sorted. */
+  proactive_abstained: string[];
 }
 
 export type UseMeasure = { ok: true; numbers: UseNumbers } | { ok: false; error: "stage-b-missing" | "time-budget" };
@@ -133,14 +168,30 @@ function emptyNumbers(): UseNumbers {
     ranked: {},
     ranked_default: {},
     unconfirmed_refs: [],
+    proactive: {},
+    proactive_abstained: [],
+    groups: {
+      first: { question: firstHeads(), mail: firstHeads() },
+      negative: { with_head: 0, scored_head: 0, abstained: 0, below_reranker_threshold: 0, coverage: { covered: 0, partial: 0, none: 0 } },
+    },
   };
 }
+
+const firstHeads = (): FirstHeads => ({ confirmed: 0, unconfirmed_marked: 0, unconfirmed_unmarked: 0 });
 
 const UNCONFIRMED: ReadonlySet<TrustLevel | null> = new Set<TrustLevel | null>(["unconfirmed", "conflict"]);
 
 /** The default request of a positive case (§17.8): what an agent sees without `include_proposals`, and how much of it is confirmed. */
 function countDefault(out: UseNumbers, item: UseCase, top: readonly UseHead[], unconfirmed: Set<string>): void {
   const first = top[0];
+  if (first !== undefined) {
+    const heads = out.groups.first[item.art];
+    // decided by status where the port read it, else by trust as before
+    const decided = first.status === undefined ? first.trust === "confirmed" : first.status !== "proposed";
+    if (decided) heads.confirmed += 1;
+    else if (UNCONFIRMED.has(first.trust)) heads.unconfirmed_marked += 1;
+    else heads.unconfirmed_unmarked += 1;
+  }
   count(out.metrics.default_top1, first !== undefined && hitsAny(first.source, item.expected));
   count(out.metrics.default_top5, top.some((head) => hitsAny(head.source, item.expected)));
   for (const head of top) {
@@ -165,6 +216,14 @@ function countPositive(out: UseNumbers, item: UseCase, top: readonly UseHead[], 
   if (item.art === "mail") count(out.reported.wrong_top1_message, first !== undefined && !top1);
 }
 
+function countNegative(n: NegativeNumbers, answer: UseSearchAnswer, top: readonly UseHead[]): void {
+  if (top.length > 0) n.with_head += 1;
+  if (top.some((head) => head.reranker !== undefined && head.reranker !== null)) n.scored_head += 1;
+  if (answer.abstained !== undefined && answer.abstained !== null) n.abstained += 1;
+  if (answer.abstained === "below-reranker-threshold") n.below_reranker_threshold += 1;
+  if (answer.coverage !== undefined) n.coverage[answer.coverage] += 1;
+}
+
 const topOf = (answer: UseSearchAnswer): UseHead[] => answer.heads.filter((head) => !head.passage).slice(0, TOP);
 
 /**
@@ -173,8 +232,10 @@ const topOf = (answer: UseSearchAnswer): UseHead[] => answer.heads.filter((head)
  * so entries do not expire week by week. `requireB`: a run that was asked to measure stages a and b ends when a search
  * ran without b, so it never reports stage-a numbers as a+b; otherwise `stage_b_ran` only counts the searches where b ran.
  * `stop`, asked before every case, ends the measure with `time-budget`: stage 2 holds a shared lock while it runs.
+ * `proactive`: only the variant runs of eval:nutzen ask a negative mail case once more as the server shows it unasked
+ * and fill `proactive`; the watch of the server asks what it asked before.
  */
-export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date, requireB: boolean, stop: () => boolean = () => false): Promise<UseMeasure> {
+export async function measureUse(scope: string, cases: readonly UseCase[], ports: UsePorts, fallbackAt: Date, requireB: boolean, stop: () => boolean = () => false, proactive = false): Promise<UseMeasure> {
   const out = emptyNumbers();
   const checked = new Map<string, QuoteCheck>();
   const unconfirmed = new Set<string>();
@@ -189,6 +250,15 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
     if (item.expected.length === 0) {
       out.cases.negative += 1;
       count(out.metrics.false_hits, top.length > 0);
+      countNegative(out.groups.negative, answer, top);
+      if (proactive && item.art === "mail") {
+        // the message's own answer: without proposals, as the server shows it unasked
+        const plain = await ports.search.search(scope, item.text, purposeOf(item), now, false);
+        if (requireB && plain.stageB !== "ran") return { ok: false, error: "stage-b-missing" };
+        if (plain.stageB === "ran") out.reported.stage_b_ran += 1;
+        out.proactive[item.id] = plain.heads.map((head) => head.ref);
+        if (plain.abstained !== undefined && plain.abstained !== null) out.proactive_abstained.push(item.id);
+      }
     } else {
       countPositive(out, item, top, ports.record);
       const plain = await ports.search.search(scope, item.text, purposeOf(item), now, false);
@@ -196,6 +266,10 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
       if (plain.stageB === "ran") out.reported.stage_b_ran += 1;
       const plainTop = topOf(plain);
       out.ranked_default[item.id] = plainTop.map((head) => head.ref);
+      if (proactive && item.art === "mail") {
+        out.proactive[item.id] = plain.heads.map((head) => head.ref);
+        if (plain.abstained !== undefined && plain.abstained !== null) out.proactive_abstained.push(item.id);
+      }
       countDefault(out, item, plainTop, unconfirmed);
     }
     for (const head of top) {
@@ -207,6 +281,7 @@ export async function measureUse(scope: string, cases: readonly UseCase[], ports
     }
   }
   out.top5_hits.sort();
+  out.proactive_abstained.sort();
   out.unconfirmed_refs = [...unconfirmed].sort();
   out.reported.vectors_missing = ports.vectorsMissing();
   return { ok: true, numbers: out };
