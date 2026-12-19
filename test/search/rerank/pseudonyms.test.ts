@@ -486,3 +486,13 @@ describe("review of #594, round 2 (R11, R13)", () => {
     expect(() => new RerankStage({ ...deps, probe: { admit: "visible", features: ["statement"] } })).not.toThrow();
   });
 });
+
+describe("review of #594, round 2 (S4)", () => {
+  it("S4: a match whose folded form names no key is masked, never returned in clear", () => {
+    const table = new PseudonymTable();
+    table.add("Anna Hase");
+    const out = table.apply("Anna Haſe kommt");
+    expect(out).not.toMatch(/Anna|Haſe/);
+    expect(out.endsWith(" kommt")).toBe(true);
+  });
+});
