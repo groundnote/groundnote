@@ -10,11 +10,21 @@ import type { UseMetric } from "./measure.js";
 /** What a baseline holds and a run brings: the keys it is valid for, the numbers and the cases with a top-5 hit. */
 export interface Measured {
   cases_sha256: string;
+  /**
+   * SHA-256 of the ids of the cases the run measured (sorted, one per line): a bestand list (`--stages abc`) leaves cases
+   * out, and a baseline over other cases counts those as lost. Null in a baseline set before it was kept: no basis.
+   */
+  kept_sha256: string | null;
   frozen_sha256: string;
-  /** The search stages that ran: `a` (lexical only, as production) or `ab` (with an embedding model). */
-  stages: "a" | "ab";
+  /**
+   * The search stages that ran: `a` (lexical only, as production), `ab` (with an embedding model) or `abc` (with the JEV
+   * reranker as well, an explicit comparison of JEV models, V-29).
+   */
+  stages: "a" | "ab" | "abc";
   /** The embedding model of stage b; null for `a`. */
   model: string | null;
+  /** The JEV model of stage c; null for `a` and `ab`. */
+  jev_model: string | null;
   /** A baseline set before V5 has no `default_top1`/`default_top5`: those alarm only after a new `baseline set`. */
   metrics: Partial<Record<UseMetric, Fraction>>;
   top5_hits: readonly string[];
@@ -54,7 +64,8 @@ const LOUD_AT: Record<UseMetric, number> = { top1: 2, top5: 2, false_hits: 2, qu
 export const MIN_JUDGED = 20;
 
 export function validFor(baseline: Measured, run: Measured): boolean {
-  return baseline.cases_sha256 === run.cases_sha256 && baseline.frozen_sha256 === run.frozen_sha256 && baseline.stages === run.stages && baseline.model === run.model;
+  if (baseline.kept_sha256 === null || baseline.kept_sha256 !== run.kept_sha256) return false;
+  return baseline.cases_sha256 === run.cases_sha256 && baseline.frozen_sha256 === run.frozen_sha256 && baseline.stages === run.stages && baseline.model === run.model && baseline.jev_model === run.jev_model;
 }
 
 /**
