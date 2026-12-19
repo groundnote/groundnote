@@ -556,7 +556,8 @@ Added during the build (built; the code is authoritative):
     the field.
 12. **Proposals never go to c.** Heads with status `proposed` are appended after the c-ranked heads
     in a+b order; their `rank.reranker` is `null`. Foreign text from a proposal thus never reaches
-    the external judge.
+    the external judge. The one exception is the measurement's probe of §18, which no configuration,
+    request or tool reaches: only `eval:nutzen run --variants` sets it, on a run copy.
 13. **Two thresholds, one per use.** `threshold` 0.3 for a lookup, `threshold_proactive` 0.5 for a
     search that serves a message: the new request field `purpose: "message"` (set by the prompts
     `prepare_reply` and `file_incoming_mail`) or the `proactive` channel. The cut had one value of
@@ -850,3 +851,118 @@ delivered, not fed by what is not, and it only lowers.
    `knowledge/read.ts:98` lowers a truncated page to `partial`).
    **Decided (operator, 18.12.2026): `partial`** when the MCP cap already cuts the first bundle, after the precedent of
    `knowledge/read.ts:98`. Built in `search()`: no bundle delivered while the answer holds one → `partial`.
+
+## 18. The stage c probe of the measurement (V-29, built 2026-12-18)
+
+Operator order F1, Ruben 18.12.2026: „Ja, für die kontrollierte Messung mit echten Vorschlagssätzen aus privat und
+sylvester-ug … Noch keine produktive Erweiterung“. The cut and its alternatives: eval/nutzen/SCHNITT.md §7.12.
+
+### 18.1 What it is
+
+`StageCProbe` (`src/search/rerank/probe.ts`) is an optional field of `RerankStageDeps`. It is no configuration key, no
+request field and no tool argument; `src/main.ts` never passes it. Only `useStageC` of `eval/nutzen/jev.ts` sets it,
+for the variant `jev-only`. Without it stage c runs byte for byte as before (test F0); the boundary is test F1
+(`test/search/rerank/probe-boundary.test.ts`, `test/config/file.test.ts`).
+
+| Field | Meaning |
+|---|---|
+| `admit` | `decided`: rule 12. `visible`: every head the pool holds, proposals too, the first `RERANK_CANDIDATES` |
+| `features` | the candidate text, `statement` first and required; `["statement"]` is today's text |
+| `request` | stage c's request for score and verdict from the search text and purpose; absent: today's |
+
+### 18.2 Admission
+
+`search()` asks one function, `admitted()`, at the three places rule 12 applied: the heads `runStageC` sends, the weak
+head of Q10 and the heads appended unscored. It reads `RerankSearchStage.admission?()`, absent = `decided`. Under
+`visible` no head is appended unscored: a head below the threshold drops, heads past 50 drop whatever their status.
+`search_order: "pool"` with `visible` lets c filter every head and keeps the a+b order (F3).
+
+### 18.3 Candidate text
+
+`src/search/rerank/candidate-text.ts`: the statement, then one `label: value` line per feature, in the order asked.
+
+| Feature | Read from | Line |
+|---|---|---|
+| `source_type` | `source.kind` | `source: …` |
+| `date_validity` | `said_at`, `valid_from`, `valid_until`, `expires_on` | `date: said …; valid from …` |
+| `speaker_sender` | `rule_version.speaker`, `source.sender`, speaker of the quote's segment | `people: …` |
+| `subject_title` | `source.title` | `title: …` |
+| `quote` | `rule_version.quote` | `quote: …` |
+| `details` | leaf values of `rule_version.details`, refs left out | `details: …` |
+| `context` | the segment at the quote's second, else `source.excerpt` | `context: …` |
+| `status` | `rule_version.status` | `status: …` |
+| `superseded` | `supersedes`, `superseded_by` | `history: supersedes an earlier entry` (never an id) |
+
+Each feature is cut at `FEATURE_MAX_CHARS` (400), each item at `ITEM_MAX_CHARS` (2000), the request in the body at
+`MAX_REQUEST_CHARS` as before. `findSecrets` (D406) reads each feature's whole value and the whole item with it before
+any cut, so a secret across the cut is never sent in part: a feature with a hit is left out, an item whose statement hits
+is withheld from c, and the text as sent is scanned once more (a hit withholds the head); all counted in
+`reranker-probe-withheld` without text. `FEATURE_COLUMNS` names the columns each feature reads; a feature that reads the
+source, or a version column a source's tombstone clears (`SOURCE_REDACTION_CLEARS`: `quote`, `source_link`, `speaker`,
+`details`, checked against `rule_version_redaction_only`), is tied to the source. A head whose text read such a feature
+adds `source/<id>` to the D472 targets, so an erasure between read and send withdraws the request; a head whose source is
+redacted reads none of them. `source.thread` is not read: it is a message id.
+
+### 18.4 Request
+
+`probe.request(text, purpose)` reaches the score and the verdict only; stages a and b read the search as before (F5).
+`purpose` is `message` where stage c holds `threshold_proactive`, else `lookup`.
+
+
+### 18.5 Variant D: more fields under pseudonyms (Ruben 18.12.2026, about 20:45)
+
+Released only for the measurement in `privat` and `sylvester-ug` (hq
+`docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md`);
+`RELEASED_FEATURES` in `eval/nutzen/variants.ts` holds every feature of the enum and names the file.
+
+- **Current version.** Title, sender, excerpt and sections come from the source's newest version (`source_version`,
+  `source_version_segment`; version 1 in `source`, `source_segment`).
+- **Context, never a whole document.** A transcript gives the quote's section and `CONTEXT_NEIGHBOURS` (1) on each side,
+  each with its speaker; a mail a window of `MAIL_WINDOW_CHARS` (300) before and after its quote, none when the quote is
+  not in the current text; at most `CONTEXT_MAX_CHARS` (900). The secret scan reads the whole mail or the sections.
+- **Pseudonyms per case** (`src/search/rerank/pseudonyms.ts`). Any feature beyond the statement needs
+  `probe.pseudonyms`, the table of the measured case: the runner starts one per case (its text at its moment, both of
+  its searches) and never one per text. Before any text is written, stage c fills it with the persons of the scope's
+  graph (`entity_version`, `type = 'person'`, name and aliases) and `peopleOf` every head, whatever the features: the
+  rule's speaker and, from the source's current version, its sender, its participants (`source_participant`, name and
+  address) and every section's speaker. Then request, every candidate, quote, context and passage go through it: the
+  full name, every name part of three letters or more (middle names, a double surname whole and each half), with a
+  genitive or apostrophe ending kept behind the pseudonym, in any case, and a mail address of the person (added with
+  it, or a local part with last name and first name or initial) become `Person-A`, `Person-B`, …; a name part two
+  people share becomes `[Person]`. Names compare in NFC with ä, ö, ü, ß and ae, oe, ue, ss as one spelling, „Nachname,
+  Vorname“ is turned, a bare address names its person by its local part (`anna.becker`), a name added later to a known
+  address gives its parts, an erased person (`entity/<id>` tombstone) is no name. The passages' sources give their
+  people too (seam review S1, S5).
+- **Third parties** (lead's decision after variant D, 19.12.2026). Names no sender, participant or graph entry gives are
+  read from the request, every field of every head uncut and every passage before the first text is written, so all
+  texts of the case name them alike: a name after a title (`Herr`, `Frau`, `Hr.`, `Fr.`, `Dr.`, `Prof.`), a first name
+  of `src/search/rerank/first-names.ts` with the capitalised words after it, the name under a closing formula and the
+  entries of a quoted mail header (`Von:`, `An:`, `Cc:`, `From:`, `To:`). Company and authority names and nouns at the
+  start of a sentence stay. A name read this way that a known person already holds is that person.
+- **Personal data out.** After the pseudonyms, `maskPersonal` masks birth dates, IBANs (any case, with spaces, dots or
+  hyphens), the number after a keyword (account, `Kontoverbindung`, tax id, tax number, social insurance number), phone
+  numbers (`+49`, `0049`, `(0)`, brackets, `/`, `-`, `.`), any other run of six digits or more with separators, street
+  addresses (one word or apart, any case, a known street ending, or any words with a house number before a postcode and
+  town), postcode with town and any mail address left. Dates, year spans, amounts, quantities and paragraphs are set
+  aside before the number masks and stay (seam review S2).
+- **Mail window.** The whole mail goes through pseudonyms and masks first; the window around the quote is cut after, at
+  word edges, so no part of a number or name across its edge passes (S3).
+- **Open: free text locked (variant A, lead 19.12.2026).** `RELEASED_FEATURES` holds only the structured features:
+  `source_type`, `date_validity`, `status`, `superseded` and `speaker_sender` (as pseudonyms, read only from
+  `rule_version.speaker`, the source's sender and the quote's section speaker). `LOCKED_FEATURES` (`quote`, `details`,
+  `context`, `subject_title`) end with 64 before any copy or call, the dry run too. Locked until a robust way, for example
+  names from the person register instead of a heuristic; state: three review rounds, residual findings B1/B2 of the
+  third. The third-party rules and the masks stay in the code as an extra layer.
+- **No clear text beside.** A run with features beyond the statement holds no variant in clear text (production, pool,
+  jev-only with the statement alone); the runner refuses the mix with 64 before any copy or call (S4).
+- **Shield, then cut.** Pseudonyms and masks run on a feature's whole value, the cut follows, and a word the cut halves
+  is dropped whole, so no fragment of a name passes.
+- **Roles and responsibilities.** No column holds them: entities carry a type and a name, links no role. Not derivable;
+  no feature.
+- **Bestand list.** The list (`eval/nutzen/bestand.ts`) withholds a source without its pair or without the pair of a
+  version the copy holds, and a blocked source with every section. It also carries the server's highest version per
+  rule and source (`bestand.hoechste.<sha256 of rule/<id>@<created_at> or source/<id>@<fetched_at>>=<n>`, the pair of `vorhanden`, a source without `source_version` is 1,
+  with `bestand.anzahl.hoechste`): a rule or source the copy holds in a lower version, or one the server names no version
+  for, is withheld whole before the first read, a source with its rules, and the cases expecting it are left out
+  (`veraltet_aussagen`, `veraltet_quellen`). So every section, title, sender and excerpt sent is the current version's.
+  The hq verb `groundnote-lesen bestand` has to print these lines; a list without them is refused.
