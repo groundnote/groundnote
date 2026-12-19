@@ -1065,11 +1065,16 @@ describe("eval:nutzen run --variant (SCHNITT §7.12, F6)", () => {
     expect([w.sent, w.runDirModes]).toEqual([[], []]);
   });
 
-  it("variant A: --features with a locked free text feature ends 64 before any copy or call, the dry run too", async () => {
+  it("R5: the free text features are gone: --features with one of them is an unknown feature (64) before any copy or call, the dry run too", async () => {
     const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
     expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
-    for (const features of ["statement,quote", "statement,details", "statement,context", "statement,subject_title", "statement,status;statement,quote"]) {
-      for (const dry of [[], ["--dry-run"]]) expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "jev-only", "--features", features, ...dry], w.deps), `${features} ${dry.join("")}`).toBe(64);
+    for (const feature of ["quote", "details", "context", "subject_title"]) {
+      for (const features of [`statement,${feature}`, `statement,status;statement,${feature}`]) {
+        for (const dry of [[], ["--dry-run"]]) {
+          expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "jev-only", "--features", features, ...dry], w.deps), `${features} ${dry.join("")}`).toBe(64);
+          expect(w.err.at(-1)).toMatch(new RegExp(`unknown feature ${feature}; known: statement, source_type, date_validity, speaker_sender, status, superseded$`));
+        }
+      }
     }
     expect([w.sent, w.runDirModes]).toEqual([[], []]);
   });
