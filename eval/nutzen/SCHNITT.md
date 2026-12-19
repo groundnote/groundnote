@@ -544,7 +544,7 @@ before it is read.
     | `source_type` | `source.kind` | the kind |
     | `date_validity` | `rule_version.said_at`, `valid_from`, `valid_until`, `expires_on` | calendar days |
     | `speaker_sender` | `rule_version.speaker`, `source.sender`, `source_segment.speaker` | names |
-    | `subject_title` | `source.title`, `source.thread` | text |
+    | `subject_title` | `source.title` (never `source.thread`, a message id) | text |
     | `quote` | `rule_version.quote` | text |
     | `details` | `rule_version.details` | text |
     | `context` | `source_segment.text` of the quote's segment, else `source.excerpt` | text |
@@ -559,13 +559,15 @@ before it is read.
 
     **Runner.**
 
-    - `run --stages abc --model <granite> --jev-model <m> --variants production,pool,jev-only [--features <list>]
+    - `run --stages abc --model <granite> --jev-model <m> --variant production,pool,jev-only [--features <list>]
       [--request <name>] [--dry-run] [--max-usd <n>] --bestand <s>=<file> ...`. Requests are named, deterministic,
       model-free functions in `eval/nutzen/requests.ts`.
-    - Release switch: `eval/nutzen/variants.ts` holds `RELEASED_FEATURES = ["statement"]` and `RELEASED_REQUESTS = []`;
-      `visible` only for `privat` and `sylvester-ug`, the scopes of F1. Anything else ends `release-missing` (69) before
-      the first copy; `--dry-run` excepted, which sends nothing. A release is a PR changing the constant, with Ruben's
-      wording and date.
+    - Release switch: `eval/nutzen/variants.ts` holds `RELEASED_FEATURES` and `RELEASED_REQUESTS = []`; built: the six
+      structured features `statement`, `source_type`, `date_validity`, `status`, `superseded`, `speaker_sender` (variant
+      D cut by variant A), the free text features `quote`, `details`, `context`, `subject_title` in `LOCKED_FEATURES`,
+      which end with 64 before any copy, the dry run too. `visible` only for `privat` and `sylvester-ug`, the scopes of
+      F1. Anything else not released ends `release-missing` (69) before the first copy; `--dry-run` excepted, which sends
+      nothing. A release is a PR changing the constant, with Ruben's wording and date.
     - Replay cache: in `JevGuard`, keyed by SHA-256 of model and body, in memory only, one per pass. A hit books nothing
       and is counted (`cache_hits`). Each pass has its own cache, so `rank_differs` still measures JEV's own variance; one
       cache over both passes would make it 0 by construction. Within a pass the variants run per case, production

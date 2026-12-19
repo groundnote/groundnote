@@ -46,7 +46,9 @@ is a line number of `verlauf.jsonl`, the default the scope's last line.
 copy per scope: `production` as the server runs, `pool` with `search_order: "pool"` (both without the probe, byte for
 byte the server's stage c), `jev-only` with the probe of stages-b-c.md §18 (`admit: visible`). `--features` sets the
 candidate text of jev-only (default `statement`); sets apart by `;` are each a jev-only run of their own, the ablation in
-one run, for example `statement;statement,speaker_sender,date_validity,status`; the free text features `quote`, `details`,
+one run. A set beyond the statement runs without a variant in clear text, so the statement alone and a larger set are two
+separate runs, for example `--features statement` and then `--features statement,speaker_sender,date_validity,status`;
+the free text features `quote`, `details`,
 `context`, `subject_title` are locked (`LOCKED_FEATURES`, variant A) and end with 64, the dry run too. `--request <name>` names a request of
 `requests.ts`. Anything not released (`RELEASED_FEATURES`, `RELEASED_REQUESTS`, jev-only outside `privat` and
 `sylvester-ug`) ends `release-missing` (69) before the first copy. Every pass starts the replay cache empty and runs the

@@ -557,7 +557,7 @@ Added during the build (built; the code is authoritative):
 12. **Proposals never go to c.** Heads with status `proposed` are appended after the c-ranked heads
     in a+b order; their `rank.reranker` is `null`. Foreign text from a proposal thus never reaches
     the external judge. The one exception is the measurement's probe of §18, which no configuration,
-    request or tool reaches: only `eval:nutzen run --variants` sets it, on a run copy.
+    request or tool reaches: only `eval:nutzen run --variant` sets it, on a run copy.
 13. **Two thresholds, one per use.** `threshold` 0.3 for a lookup, `threshold_proactive` 0.5 for a
     search that serves a message: the new request field `purpose: "message"` (set by the prompts
     `prepare_reply` and `file_incoming_mail`) or the `proactive` channel. The cut had one value of
@@ -913,7 +913,8 @@ redacted reads none of them. `source.thread` is not read: it is a message id.
 
 Released only for the measurement in `privat` and `sylvester-ug` (hq
 `docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md`);
-`RELEASED_FEATURES` in `eval/nutzen/variants.ts` holds every feature of the enum and names the file.
+`RELEASED_FEATURES` in `eval/nutzen/variants.ts` names the file and, since variant A (below), holds six features:
+`statement`, `source_type`, `date_validity`, `status`, `superseded`, `speaker_sender`; the free text features are locked.
 
 - **Current version.** Title, sender, excerpt and sections come from the source's newest version (`source_version`,
   `source_version_segment`; version 1 in `source`, `source_segment`).
