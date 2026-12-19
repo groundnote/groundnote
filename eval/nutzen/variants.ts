@@ -1,5 +1,5 @@
 import type { SearchOrder } from "../../src/config/file.js";
-import { CANDIDATE_FEATURES, checkedProbe, type CandidateFeature, type StageCProbe } from "../../src/search/rerank/probe.js";
+import { CANDIDATE_FEATURES, checkedFeatures, checkedProbe, type CandidateFeature, type StageCProbe } from "../../src/search/rerank/probe.js";
 import type { PseudonymTable } from "../../src/search/rerank/pseudonyms.js";
 import { UseRunError } from "./instance.js";
 import { REQUESTS } from "./requests.js";
@@ -54,7 +54,7 @@ export function parseFeatures(value: string | undefined): CandidateFeature[] {
     out.push(feature);
   }
   try {
-    checkedProbe({ admit: "visible", features: out });
+    checkedFeatures(out);
   } catch {
     throw new UseRunError("usage", "--features names statement first and each feature once");
   }

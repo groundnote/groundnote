@@ -29,17 +29,26 @@ interface Person {
 }
 
 /** A stored name as it stands, without its mail address, angle brackets and quotes; comma and brackets kept. */
-const rawOf = (text: string): string => text.replace(EMAIL, "").replace(/[<>"]/g, " ").replace(/\s+/g, " ").trim();
+export const rawOf = (text: string): string => text.replace(EMAIL, "").replace(/[<>"]/g, " ").replace(/\s+/g, " ").trim();
 
 /**
  * The key a name is compared by: NFC, lower case, umlauts and ß as their transcription. „Jürgen Müller“ and „Juergen
  * Mueller“, „Weiß“ and „Weiss“, composed or decomposed, are one person (seam review S1).
  */
 const fold = (text: string): string =>
-  text.normalize("NFC").toLocaleLowerCase("de-DE").replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
+  dotless(text.normalize("NFC")).toLocaleLowerCase("de-DE").replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss");
 
-/** A folded name part as a pattern that reads either spelling of each transcription back. */
-const spellings = (key: string): string => escape(key).replace(/ae|oe|ue|ss/g, (pair) => ({ ae: "(?:ae|ä)", oe: "(?:oe|ö)", ue: "(?:ue|ü)", ss: "(?:ss|ß)" })[pair] ?? pair);
+/**
+ * „İ“ (U+0130) lowercases to „i“ with a combining dot and „ı“ (U+0131) to itself, and a case-insensitive pattern folds
+ * neither to „i“: „İlknur Yılmaz“ would pass (review of #594, S1). Key and text compare both as I and i.
+ */
+const dotless = (text: string): string => text.replace(/\u0130/g, "I").replace(/\u0131/g, "i");
+
+/** A folded name part as a pattern that reads either spelling of each transcription, and every i dotted or not, back. */
+const spellings = (key: string): string =>
+  escape(key)
+    .replace(/i/g, "[iı\u0130]")
+    .replace(/ae|oe|ue|ss/g, (pair) => ({ ae: "(?:ae|ä)", oe: "(?:oe|ö)", ue: "(?:ue|ü)", ss: "(?:ss|ß)" })[pair] ?? pair);
 
 /** „Nachname, Vorname“ as stored in many address books turned to „Vorname Nachname“; anything else as it is. */
 function turned(name: string): string {

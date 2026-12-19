@@ -2,7 +2,7 @@ import type { PseudonymTable } from "./pseudonyms.js";
 
 /**
  * The stage c probe of the measurement (docs/search/stages-b-c.md §18, eval/nutzen/SCHNITT.md §7.12): what stage c may
- * see and ask beyond rule 12, for `eval:nutzen run --variants` only. No configuration key, no request field and no tool
+ * see and ask beyond rule 12, for `eval:nutzen run --variant` only. No configuration key, no request field and no tool
  * reaches it, and `src/main.ts` never passes it (test/search/rerank/probe-boundary.test.ts). Without it stage c runs
  * byte for byte as without this file.
  */
@@ -31,9 +31,19 @@ export interface StageCProbe {
   pseudonyms?: () => PseudonymTable;
 }
 
-/** A probe whose feature list does not start with `statement` or names a feature twice would measure another text. */
+/** A feature list that does not start with `statement` or names a feature twice would measure another text. */
+export function checkedFeatures(features: readonly CandidateFeature[]): readonly CandidateFeature[] {
+  if (features[0] !== "statement") throw new Error("a stage c probe sends the statement first");
+  if (new Set(features).size !== features.length) throw new Error("a stage c probe names each feature once");
+  return features;
+}
+
+/**
+ * A probe whose feature list does not start with `statement` or names a feature twice would measure another text; one
+ * with a feature beyond the statement and no pseudonym table would send names in clear (variant D, review of #594, S3).
+ */
 export function checkedProbe(probe: StageCProbe): StageCProbe {
-  if (probe.features[0] !== "statement") throw new Error("a stage c probe sends the statement first");
-  if (new Set(probe.features).size !== probe.features.length) throw new Error("a stage c probe names each feature once");
+  checkedFeatures(probe.features);
+  if (probe.features.length > 1 && probe.pseudonyms === undefined) throw new Error("a stage c probe sends a feature beyond the statement only with a pseudonym table");
   return probe;
 }

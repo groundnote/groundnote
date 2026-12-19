@@ -209,7 +209,8 @@ export function candidateText(db: Db, candidate: Candidate, features: readonly C
       case "speaker_sender": {
         const all = segments();
         const own = all[at(all)]?.speaker ?? null;
-        const names = [...new Set([row.speaker, source?.sender ?? null, own].filter((n): n is string => n !== null && n.trim() !== ""))];
+        // as the table stores them: NFC, one space; „Wu  Li“ meets the key „Wu Li“ (review of #594, S2)
+        const names = [...new Set([row.speaker, source?.sender ?? null, own].filter((n): n is string => n !== null && n.trim() !== "").map((n) => n.normalize("NFC").replace(/\s+/g, " ").trim()))];
         return names.length === 0 ? null : plain(`people: ${names.join(", ")}`);
       }
       case "subject_title":
