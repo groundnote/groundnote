@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import { DryRunJev, JevGuard } from "../../../eval/nutzen/jev.js";
 import { REQUESTS } from "../../../eval/nutzen/requests.js";
-import { LOCKED_FEATURES, parseFeatures, parseVariants, probeOf, releaseCheck, RELEASED_FEATURES, RELEASED_REQUESTS, searchOrderOf, VISIBLE_SCOPES } from "../../../eval/nutzen/variants.js";
+import { parseFeatures, parseVariants, probeOf, releaseCheck, RELEASED_FEATURES, RELEASED_REQUESTS, searchOrderOf, VISIBLE_SCOPES } from "../../../eval/nutzen/variants.js";
 import { bodyCeilingTokens } from "../../../eval/semantic/jev-model.js";
 import { PseudonymTable } from "../../../src/search/rerank/pseudonyms.js";
 import { CANDIDATE_FEATURES } from "../../../src/search/rerank/probe.js";
@@ -22,26 +22,18 @@ describe("variants and the release switch", () => {
 
   it("features: statement by default, first and once; an unknown one is refused", () => {
     expect(parseFeatures(undefined)).toEqual(["statement"]);
-    expect(parseFeatures("statement,quote")).toEqual(["statement", "quote"]);
-    expect(() => parseFeatures("quote,statement")).toThrow(/statement first/);
+    expect(parseFeatures("statement,status")).toEqual(["statement", "status"]);
+    // R5: the free text features are gone from the enum
+    for (const feature of ["quote", "details", "context", "subject_title"]) expect(() => parseFeatures(`statement,${feature}`)).toThrow(/unknown feature/);
+    expect(() => parseFeatures("status,statement")).toThrow(/statement first/);
     expect(() => parseFeatures("statement,colour")).toThrow(/unknown feature/);
   });
 
-  it("variant A (lead, 19.12.2026): only the structured features are released, free text is locked; no request", () => {
+  it("variant A and R5 (lead, 19.12.2026): the structured features are the enum and all released; no request", () => {
     expect([...RELEASED_FEATURES].sort()).toEqual(["date_validity", "source_type", "speaker_sender", "statement", "status", "superseded"]);
-    expect([...LOCKED_FEATURES].sort()).toEqual(["context", "details", "quote", "subject_title"]);
-    expect([...RELEASED_FEATURES, ...LOCKED_FEATURES].sort()).toEqual([...CANDIDATE_FEATURES].sort());
+    expect([...RELEASED_FEATURES].sort()).toEqual([...CANDIDATE_FEATURES].sort());
     expect(RELEASED_REQUESTS).toEqual([]);
     expect(VISIBLE_SCOPES).toEqual(["privat", "sylvester-ug"]);
-  });
-
-  it("a locked free text feature is a usage error (64), the dry run too", () => {
-    for (const feature of ["quote", "details", "context", "subject_title"] as const) {
-      for (const dryRun of [false, true]) {
-        const plan = { variants: ["jev-only"] as const, features: ["statement", feature] as const, request: undefined, scopes: ["privat"], dryRun };
-        expect(() => { releaseCheck(plan); }, `${feature} ${String(dryRun)}`).toThrow(expect.objectContaining({ code: "usage" }));
-      }
-    }
   });
 
   it("refuses an unreleased feature or request and visible outside F1's scopes with release-missing, except in a dry run", () => {
@@ -70,7 +62,7 @@ describe("variants and the release switch", () => {
     const tables = { current: () => new PseudonymTable() };
     expect(probeOf("jev-only", ["statement"], undefined, tables.current)?.pseudonyms).toBeUndefined();
     expect(probeOf("jev-only", ["statement", "speaker_sender"], undefined, tables.current)?.pseudonyms).toBe(tables.current);
-    expect(() => probeOf("jev-only", ["statement", "quote"], undefined)).toThrow(/pseudonym/);
+    expect(() => probeOf("jev-only", ["statement", "status"], undefined)).toThrow(/pseudonym/);
   });
 
   it("requests are deterministic and model-free", () => {

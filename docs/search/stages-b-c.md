@@ -886,12 +886,12 @@ head of Q10 and the heads appended unscored. It reads `RerankSearchStage.admissi
 | `source_type` | `source.kind` | `source: …` |
 | `date_validity` | `said_at`, `valid_from`, `valid_until`, `expires_on` | `date: said …; valid from …` |
 | `speaker_sender` | `rule_version.speaker`, `source.sender`, speaker of the quote's segment | `people: …` |
-| `subject_title` | `source.title` | `title: …` |
-| `quote` | `rule_version.quote` | `quote: …` |
-| `details` | leaf values of `rule_version.details`, refs left out | `details: …` |
-| `context` | the segment at the quote's second, else `source.excerpt` | `context: …` |
 | `status` | `rule_version.status` | `status: …` |
 | `superseded` | `supersedes`, `superseded_by` | `history: supersedes an earlier entry` (never an id) |
+
+Structured fields only. The free text features (`subject_title`, `quote`, `details`, `context`) were locked by variant A
+and taken out of the code by the lead's decision R5 (V-29, 19.12.2026); naming one is an unknown feature (64). The way
+back is new code: eval/nutzen/SCHNITT.md, open point „Freitextmerkmale“.
 
 Each feature is cut at `FEATURE_MAX_CHARS` (400), each item at `ITEM_MAX_CHARS` (2000), the request in the body at
 `MAX_REQUEST_CHARS` as before. `findSecrets` (D406) reads each feature's whole value and the whole item with it before
@@ -914,19 +914,16 @@ redacted reads none of them. `source.thread` is not read: it is a message id.
 Released only for the measurement in `privat` and `sylvester-ug` (hq
 `docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md`);
 `RELEASED_FEATURES` in `eval/nutzen/variants.ts` names the file and, since variant A (below), holds six features:
-`statement`, `source_type`, `date_validity`, `status`, `superseded`, `speaker_sender`; the free text features are locked.
+`statement`, `source_type`, `date_validity`, `status`, `superseded`, `speaker_sender`, the whole enum since R5.
 
-- **Current version.** Title, sender, excerpt and sections come from the source's newest version (`source_version`,
+- **Current version.** Sender and section speakers come from the source's newest version (`source_version`,
   `source_version_segment`; version 1 in `source`, `source_segment`).
-- **Context, never a whole document.** A transcript gives the quote's section and `CONTEXT_NEIGHBOURS` (1) on each side,
-  each with its speaker; a mail a window of `MAIL_WINDOW_CHARS` (300) before and after its quote, none when the quote is
-  not in the current text; at most `CONTEXT_MAX_CHARS` (900). The secret scan reads the whole mail or the sections.
 - **Pseudonyms per case** (`src/search/rerank/pseudonyms.ts`). Any feature beyond the statement needs
   `probe.pseudonyms`, the table of the measured case: the runner starts one per case (its text at its moment, both of
   its searches) and never one per text. Before any text is written, stage c fills it with the persons of the scope's
   graph (`entity_version`, `type = 'person'`, name and aliases) and `peopleOf` every head, whatever the features: the
   rule's speaker and, from the source's current version, its sender, its participants (`source_participant`, name and
-  address) and every section's speaker. Then request, every candidate, quote, context and passage go through it: the
+  address) and every section's speaker. Then request, every candidate and passage go through it: the
   full name, every name part of three letters or more (middle names, a double surname whole and each half), with a
   genitive or apostrophe ending kept behind the pseudonym, in any case, and a mail address of the person (added with
   it, or a local part with last name and first name or initial) become `Person-A`, `Person-B`, …; a name part two
@@ -946,14 +943,12 @@ Released only for the measurement in `privat` and `sylvester-ug` (hq
   addresses (one word or apart, any case, a known street ending, or any words with a house number before a postcode and
   town), postcode with town and any mail address left. Dates, year spans, amounts, quantities and paragraphs are set
   aside before the number masks and stay (seam review S2).
-- **Mail window.** The whole mail goes through pseudonyms and masks first; the window around the quote is cut after, at
-  word edges, so no part of a number or name across its edge passes (S3).
-- **Open: free text locked (variant A, lead 19.12.2026).** `RELEASED_FEATURES` holds only the structured features:
-  `source_type`, `date_validity`, `status`, `superseded` and `speaker_sender` (as pseudonyms, read only from
-  `rule_version.speaker`, the source's sender and the quote's section speaker). `LOCKED_FEATURES` (`quote`, `details`,
-  `context`, `subject_title`) end with 64 before any copy or call, the dry run too. Locked until a robust way, for example
-  names from the person register instead of a heuristic; state: three review rounds, residual findings B1/B2 of the
-  third. The third-party rules and the masks stay in the code as an extra layer.
+- **Free text out (variant A, then R5, lead 19.12.2026).** The enum holds only the structured features: `source_type`,
+  `date_validity`, `status`, `superseded` and `speaker_sender` (as pseudonyms, read only from `rule_version.speaker`, the
+  source's sender and the quote's section speaker). Quote, details, context, subject and title are no feature; asking
+  for one is an unknown feature (64) before any copy or call, the dry run too. The third-party rules and the masks stay
+  as an extra layer for statement, request and passages. Open point and the way back: eval/nutzen/SCHNITT.md
+  „Freitextmerkmale“.
 - **No clear text beside.** A run with features beyond the statement holds no variant in clear text (production, pool,
   jev-only with the statement alone); the runner refuses the mix with 64 before any copy or call (S4).
 - **Shield, then cut.** Pseudonyms and masks run on a feature's whole value, the cut follows, and a word the cut halves

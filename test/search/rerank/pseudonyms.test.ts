@@ -2,7 +2,7 @@ import { performance } from "node:perf_hooks";
 import { describe, expect, it } from "vitest";
 import type { RerankerConfig } from "../../../src/config/file.js";
 import { jsonLogger } from "../../../src/log.js";
-import { candidateText, CONTEXT_MAX_CHARS, FEATURE_COLUMNS, FEATURE_MAX_CHARS } from "../../../src/search/rerank/candidate-text.js";
+import { candidateText, FEATURE_COLUMNS, FEATURE_MAX_CHARS } from "../../../src/search/rerank/candidate-text.js";
 import { jevClient } from "../../../src/search/rerank/jev-client.js";
 import { CANDIDATE_FEATURES, checkedProbe } from "../../../src/search/rerank/probe.js";
 import { maskPersonal, personRoster, PseudonymTable } from "../../../src/search/rerank/pseudonyms.js";
@@ -91,38 +91,20 @@ function caseWorld() {
   return { stores, db: acme, lena, jonas };
 }
 
-describe("context: only the neighbouring sections, of the current version", () => {
-  it("reads the quote's section with the one before and the one after, each speaker named, nothing further", () => {
-    const { db, lena } = caseWorld();
-    const head: Candidate = { scope: "acme", ruleId: lena, seq: 0, version: 2, score: 0 };
-    const result = candidateText(db, head, ["statement", "context"]);
-    if (!("text" in result)) throw new Error("withheld");
-    expect(result.text).toContain("context: Lena Beispiel: Hallo, hier Lena. / Jonas Muster: Lena sagt, die Haken kommen im Mai. / Lena Beispiel: Schreib mir an lena.beispiel@example.org.");
-    expect(result.text).not.toContain("Erster Punkt");
-    expect(result.text).not.toContain("anderes Thema");
-    expect(result.people.sort()).toEqual(["Jonas Muster", "Lena Beispiel"]);
-  });
-
-  it("a mail gives a window around its quote, never the whole mail; title and text come from its current version", () => {
+describe("people of the current version", () => {
+  it("speaker and sender come from the source's current version", () => {
     const { acme } = searchScopes();
-    const before = "Vorher. ".repeat(200);
-    const after = " Danach.".repeat(200);
     insert(acme, "source", jamieSource({ id: "mail:<v@example.org>", kind: "mail", title: "Alter Betreff", excerpt: "alter Text", fulltext_sha256: "b".repeat(64) }));
-    insert(acme, "source_version", { source_id: "mail:<v@example.org>", version: 2, title: "Neuer Betreff", occurred_at: "2026-03-13T09:00:00Z", sender: "Lena Beispiel <lena.beispiel@example.org>", link: null, excerpt: `${before}Die Haken kommen im Mai, sagt der Lieferant.${after}`, fulltext_sha256: "c".repeat(64), changes: JSON.stringify(["text"]), fetched_at: "2026-03-13T10:00:00Z", feeder: "service:1" });
+    insert(acme, "source_version", { source_id: "mail:<v@example.org>", version: 2, title: "Neuer Betreff", occurred_at: "2026-03-13T09:00:00Z", sender: "Lena Beispiel <lena.beispiel@example.org>", link: null, excerpt: "Die Haken kommen im Mai, sagt der Lieferant.", fulltext_sha256: "c".repeat(64), changes: JSON.stringify(["text"]), fetched_at: "2026-03-13T10:00:00Z", feeder: "service:1" });
     const id = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], sourceId: "mail:<v@example.org>", timestampS: null, quote: "Die Haken kommen im Mai, sagt der Lieferant" });
-    const result = candidateText(acme, { scope: "acme", ruleId: id, seq: 0, version: 2, score: 0 }, ["statement", "subject_title", "speaker_sender", "context"]);
+    const result = candidateText(acme, { scope: "acme", ruleId: id, seq: 0, version: 2, score: 0 }, ["statement", "speaker_sender"]);
     if (!("text" in result)) throw new Error("withheld");
-    expect(result.text).toContain("title: Neuer Betreff");
-    expect(result.text).toContain("people: Lena Beispiel <lena.beispiel@example.org>");
-    const context = result.text.split("\n").find((line) => line.startsWith("context: ")) ?? "";
-    expect(context).toContain("Die Haken kommen im Mai, sagt der Lieferant.");
-    expect(Array.from(context).length).toBeLessThanOrEqual("context: ".length + CONTEXT_MAX_CHARS);
-    expect(context.length).toBeLessThan(before.length);
+    expect(result.text).toBe("The haken arrive in May.\npeople: Lena Beispiel <lena.beispiel@example.org>");
   });
 });
 
 describe("one table per case in stage c", () => {
-  it("the same person has the same pseudonym in the request, both candidates, the quote and the neighbouring section; no name leaves", async () => {
+  it("the same person has the same pseudonym in the request, both candidates and the people line; no name leaves", async () => {
     const { stores } = caseWorld();
     const table = new PseudonymTable();
     const jev = new FakeJev([answerWith(() => 0.9)]);
@@ -135,7 +117,7 @@ describe("one table per case in stage c", () => {
       zone: "Europe/Berlin",
       now: () => NOW,
       log: jsonLogger(() => undefined),
-      probe: { admit: "visible", features: ["statement", "speaker_sender", "quote", "context"], pseudonyms: () => table },
+      probe: { admit: "visible", features: ["statement", "speaker_sender"], pseudonyms: () => table },
     });
     await run(stores, { scopes: ["acme"], text: "Was sagt Lena Beispiel zu den Haken?", include_proposals: true, limit: 50 }, NOW, SETTINGS, { b: null, c });
     const body = jev.calls[0]?.body ?? "";
@@ -145,9 +127,7 @@ describe("one table per case in stage c", () => {
     expect(parsed.state.request).toBe(`Was sagt ${lena} zu den Haken?`);
     expect(items).toHaveLength(2);
     for (const item of items) expect(item).toContain(lena);
-    const quoteLines = items.flatMap((item) => item.split("\n").filter((line) => line.startsWith("quote: ") || line.startsWith("context: ")));
-    expect(quoteLines.length).toBeGreaterThanOrEqual(4);
-    for (const line of quoteLines) expect(line).toContain(lena);
+    expect(items.flatMap((item) => item.split("\n").filter((line) => line.startsWith("people: "))).some((line) => line.includes(lena))).toBe(true);
     for (const name of ["Lena", "Beispiel", "Jonas", "Muster", "lena.beispiel@example.org"]) expect(body).not.toContain(name);
   });
 });
@@ -169,10 +149,10 @@ describe("review of the variant D build (P1 to P4)", () => {
     const table = new PseudonymTable();
     const jev = new FakeJev([answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "context"], pseudonyms: () => table } });
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "speaker_sender"], pseudonyms: () => table } });
     await run(stores, { scopes: ["acme"], text: "haken", include_proposals: true, limit: 50 }, NOW, SETTINGS, { b: null, c });
     const body = jev.calls[0]?.body ?? "";
-    expect(body).toContain("context: ");
+    expect(body).toContain("people: ");
     for (const name of ["Lena", "Beispiel", "Erika", "Probe", "@example.org"]) expect(body).not.toContain(name);
   });
 
@@ -203,12 +183,12 @@ describe("review of the variant D build (P1 to P4)", () => {
   it("P4: names are replaced in the whole value before the cut, and a token the cut halves is dropped", () => {
     const { acme } = searchScopes();
     const long = `${"x".repeat(FEATURE_MAX_CHARS - 3)} Lena Beispiel`;
-    const rule = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], quote: long });
+    const rule = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], speaker: long });
     const table = new PseudonymTable();
     table.add("Lena Beispiel");
-    const built = candidateText(acme, { scope: "acme", ruleId: rule, seq: 0, version: 2, score: 0 }, ["statement", "quote"], (text) => maskPersonal(table.apply(text)));
+    const built = candidateText(acme, { scope: "acme", ruleId: rule, seq: 0, version: 2, score: 0 }, ["statement", "speaker_sender"], (text) => maskPersonal(table.apply(text)));
     if (!("text" in built)) throw new Error("withheld");
-    expect(built.text.split("\n")[1]).toBe(`quote: ${"x".repeat(FEATURE_MAX_CHARS - 3)}`);
+    expect(built.text.split("\n")[1]).toBe(`people: ${"x".repeat(FEATURE_MAX_CHARS - 3)}`);
   });
 
   it("a known name part after a hyphen is replaced; a known double surname stays one pseudonym; a pseudonym is never replaced again", () => {
@@ -295,23 +275,6 @@ describe("security review of the seam (S1 to S5)", () => {
     expect(maskPersonal(text)).toBe(text);
   });
 
-  it("S3: the mail is masked whole before the window is cut, so a window that would begin inside an IBAN sends none of its digits", () => {
-    const { acme } = searchScopes();
-    const quote = "Die Haken kommen im Mai, sagt der Lieferant";
-    const iban = "DE02 1203 0000 0000 2020 51";
-    // the raw window (300 characters before the quote) begins at „51“, the IBAN's last group
-    const mid = `${"Wort ".repeat(59)}a `;
-    const excerpt = `${"Vorher. ".repeat(80)}${iban} ${mid}${quote}.${" Danach.".repeat(80)}`;
-    expect(excerpt.slice(excerpt.indexOf(quote) - 300).startsWith("51 ")).toBe(true);
-    insert(acme, "source", jamieSource({ id: "mail:<s3@example.org>", kind: "mail", title: "Haken", excerpt, fulltext_sha256: "e".repeat(64) }));
-    const id = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], sourceId: "mail:<s3@example.org>", timestampS: null, quote });
-    const built = candidateText(acme, { scope: "acme", ruleId: id, seq: 0, version: 2, score: 0 }, ["statement", "context"], maskPersonal);
-    if (!("text" in built)) throw new Error("withheld");
-    const context = built.text.split("\n").find((line) => line.startsWith("context: ")) ?? "";
-    expect(context).toContain(quote);
-    expect(context).not.toMatch(/\d/);
-  });
-
   it("S5: the people of a passage's source enter the case's table before any text is written", async () => {
     const { stores, acme } = searchScopes();
     insert(acme, "source", jamieSource({ id: "jamie:s5", title: "Lager" }));
@@ -321,7 +284,7 @@ describe("security review of the seam (S1 to S5)", () => {
     const table = new PseudonymTable();
     const jev = new FakeJev([answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "context"], pseudonyms: () => table } });
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "status"], pseudonyms: () => table } });
     const request = c.start({ query: { text: "Wo sind die Haken von Erika?", terms: ["haken"], variants: {}, includeProposals: true, proactive: false }, grantId: "service:1", deadline: performance.now() + 60_000, signal: new AbortController().signal });
     await request.run({ scope: "acme", db: acme, candidates: [{ scope: "acme", ruleId: rule, seq: 0, version: 2, score: 0 }], passages: [{ scope: "acme", sourceId: "jamie:s5", version: 1, passageNo: 1, seq: 0, score: 0 }] });
     const body = jev.calls[0]?.body ?? "";
@@ -348,22 +311,22 @@ describe("third parties no sender, participant or graph entry names (lead's deci
     expect(maskPersonal(table.apply(text))).toBe(text);
   });
 
-  it("a third party in the request and in the quote of the same case has one pseudonym, read before any text is written", async () => {
+  it("a third party in the request and in the statement of the same case has one pseudonym, read before any text is written", async () => {
     const { stores, acme } = searchScopes();
     insert(acme, "source", jamieSource({ id: "jamie:t3", title: "Lager" }));
     insert(acme, "source_segment", { source_id: "jamie:t3", n: 1, start_s: 0, speaker: null, text: "Krause meint, die Haken kommen im Mai." });
-    const rule = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], sourceId: "jamie:t3", timestampS: 0, quote: "Krause meint, die Haken kommen im Mai" });
+    const rule = addRule(acme, { status: "confirmed", statement: "Krause says the haken arrive in May.", keywords: ["haken"], sourceId: "jamie:t3", timestampS: 0, quote: "Krause meint, die Haken kommen im Mai" });
     const table = new PseudonymTable();
     const jev = new FakeJev([answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "quote", "context"], pseudonyms: () => table } });
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "status"], pseudonyms: () => table } });
     const request = c.start({ query: { text: "Was sagt Herr Krause zu den Haken?", terms: ["haken"], variants: {}, includeProposals: true, proactive: false }, grantId: "service:1", deadline: performance.now() + 60_000, signal: new AbortController().signal });
     await request.run({ scope: "acme", db: acme, candidates: [{ scope: "acme", ruleId: rule, seq: 0, version: 2, score: 0 }] });
     const body = jev.calls[0]?.body ?? "";
     const krause = table.pseudonymOf("Krause") ?? "missing";
     const parsed = JSON.parse(body) as { state: { request: string }; questions: Record<string, { instructions: { rule: string } }> };
     expect(parsed.state.request).toBe(`Was sagt Herr ${krause} zu den Haken?`);
-    expect(Object.values(parsed.questions)[0]?.instructions.rule).toContain(`quote: ${krause} meint`);
+    expect(Object.values(parsed.questions)[0]?.instructions.rule).toContain(`${krause} says the haken`);
     expect(body).not.toContain("Krause");
   });
 });

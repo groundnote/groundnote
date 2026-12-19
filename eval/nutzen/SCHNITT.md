@@ -498,8 +498,8 @@ before it is read.
 
     ```ts
     // src/search/rerank/probe.ts (new): no config key, no request field, never passed by src/main.ts
-    export const CANDIDATE_FEATURES = ["statement", "source_type", "date_validity", "speaker_sender", "subject_title",
-      "quote", "details", "context", "status", "superseded"] as const;
+    // built after R5: the structured features only, see Open (d)
+    export const CANDIDATE_FEATURES = ["statement", "source_type", "date_validity", "speaker_sender", "status", "superseded"] as const;
     export type CandidateFeature = (typeof CANDIDATE_FEATURES)[number];
     export interface StageCProbe {
       /** "decided": rule 12 (`rerankable`). "visible": every head the pool holds, proposals too, the first RERANK_CANDIDATES. */
@@ -544,10 +544,6 @@ before it is read.
     | `source_type` | `source.kind` | the kind |
     | `date_validity` | `rule_version.said_at`, `valid_from`, `valid_until`, `expires_on` | calendar days |
     | `speaker_sender` | `rule_version.speaker`, `source.sender`, `source_segment.speaker` | names |
-    | `subject_title` | `source.title` (never `source.thread`, a message id) | text |
-    | `quote` | `rule_version.quote` | text |
-    | `details` | `rule_version.details` | text |
-    | `context` | `source_segment.text` of the quote's segment, else `source.excerpt` | text |
     | `status` | `rule_version.status` | the status |
     | `superseded` | `rule_version.supersedes`, `superseded_by` | a flag, never an id |
 
@@ -564,8 +560,9 @@ before it is read.
       model-free functions in `eval/nutzen/requests.ts`.
     - Release switch: `eval/nutzen/variants.ts` holds `RELEASED_FEATURES` and `RELEASED_REQUESTS = []`; built: the six
       structured features `statement`, `source_type`, `date_validity`, `status`, `superseded`, `speaker_sender` (variant
-      D cut by variant A), the free text features `quote`, `details`, `context`, `subject_title` in `LOCKED_FEATURES`,
-      which end with 64 before any copy, the dry run too. `visible` only for `privat` and `sylvester-ug`, the scopes of
+      D cut by variant A), the whole enum since R5; the free text features `quote`, `details`, `context`,
+      `subject_title` are gone from the code and end as an unknown feature with 64 before any copy, the dry run too
+      (Open (d)). `source.thread` was never read. `visible` only for `privat` and `sylvester-ug`, the scopes of
       F1. Anything else not released ends `release-missing` (69) before the first copy; `--dry-run` excepted, which sends
       nothing. A release is a PR changing the constant, with Ruben's wording and date.
     - Replay cache: in `JevGuard`, keyed by SHA-256 of model and body, in memory only, one per pass. A hit books nothing
@@ -615,7 +612,16 @@ before it is read.
     **Open.** (a) The sum for F1 after the dry run (money, Ruben). (b) Whether variant 7's „Prompts“ include the JEV
     question and criteria (code constants in `jev-client.ts`) or only the request; this cut covers the request.
     (c) groundnote AGENTS.md asks for an issue before a change that touches approval; proposals reaching stage c under
-    the probe are close to it.
+    the probe are close to it. **Decided (lead of V-29, 19.12.2026): no issue** under CONTRIBUTING.md:119. The change
+    touches no approval path of production: the seam is reached only through eval (no configuration key, request field
+    or tool sets the probe), without a probe stage c runs byte for byte as main (test F0, `probe-boundary.test.ts`).
+    Sending proposals to stage c in the measurement is covered by the operator's release F1 of 18.12.2026. Follow-up in
+    the project V-29.
+    (d) **Freitextmerkmale.** Quote, details, context, subject and title are no feature. State: three security rounds
+    on the name heuristic (comma, ue and NFD forms, third parties without a title, initials, „von“/„de“, foreign closing
+    formulas, numbers without separators) stayed incomplete; the lead's decision variant A (19.12.2026) locked free
+    text, R5 took the code out (dead code stays out of the repository). The way back: names from groundnote's own person
+    register (graph, sender, participants) instead of a heuristic, a new security review and a new operator release.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)
 

@@ -13,22 +13,15 @@ export const VARIANTS = ["production", "pool", "jev-only"] as const;
 export type Variant = (typeof VARIANTS)[number];
 
 /**
- * Free text the lead locked (variant A, 19.12.2026, after the second failed attempt at the name heuristic): quote,
- * details, context, subject and title may name anyone in any form, and three review rounds still found names passing.
- * Asking for one is a usage error before any copy or call, the dry run too. Open until a robust way, for example names
- * from the person register instead of a heuristic (stages-b-c.md §18.5).
- */
-export const LOCKED_FEATURES: readonly CandidateFeature[] = ["subject_title", "quote", "details", "context"];
-
-/**
  * Released for a real run. Variant D, Ruben 18.12.2026, about 20:45 (hq
  * docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md),
  * cut to its structured features by variant A: source type, date and validity, status, the superseded mark, speaker and
- * sender only as consistent pseudonyms from the structured fields; only for privat and sylvester-ug. „Rollen und
+ * sender only as consistent pseudonyms from the structured fields; only for privat and sylvester-ug. The free text
+ * features are no longer in the enum (R5): naming one is an unknown feature. „Rollen und
  * Zuständigkeiten“ has no column to read and no feature (stages-b-c.md §18.5). A request waits for a release of its
  * own: a PR changing these constants.
  */
-export const RELEASED_FEATURES: readonly CandidateFeature[] = CANDIDATE_FEATURES.filter((feature) => !LOCKED_FEATURES.includes(feature));
+export const RELEASED_FEATURES: readonly CandidateFeature[] = CANDIDATE_FEATURES;
 export const RELEASED_REQUESTS: readonly string[] = [];
 /** The scopes of F1: only there may a probe admit proposals (`visible`). */
 export const VISIBLE_SCOPES: readonly string[] = ["privat", "sylvester-ug"];
@@ -102,8 +95,6 @@ export interface VariantPlan {
 /** Before the first copy: anything not released ends `release-missing`; the dry run sends nothing and is excepted. */
 export function releaseCheck(plan: VariantPlan): void {
   if (plan.request !== undefined && !(plan.request in REQUESTS)) throw new UseRunError("usage", `unknown request ${plan.request}`);
-  const locked = plan.features.filter((f) => LOCKED_FEATURES.includes(f));
-  if (locked.length > 0) throw new UseRunError("usage", `features ${locked.join(", ")} are locked: free text stays out (variant A)`);
   if (plan.dryRun) return;
   const unreleased = plan.features.filter((f) => !RELEASED_FEATURES.includes(f));
   if (unreleased.length > 0) throw new UseRunError("release-missing", `features ${unreleased.join(", ")} are not released for a real run`);

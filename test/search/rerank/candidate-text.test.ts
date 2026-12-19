@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { RerankerConfig } from "../../../src/config/file.js";
 import type { Db } from "../../../src/db/connection.js";
 import { jsonLogger } from "../../../src/log.js";
-import { candidateText, CONTEXT_MAX_CHARS, FEATURE_COLUMNS, FEATURE_MAX_CHARS, ITEM_MAX_CHARS, SOURCE_REDACTION_CLEARS, tiedToSource } from "../../../src/search/rerank/candidate-text.js";
+import { candidateText, FEATURE_COLUMNS, FEATURE_MAX_CHARS, ITEM_MAX_CHARS, SOURCE_REDACTION_CLEARS, tiedToSource } from "../../../src/search/rerank/candidate-text.js";
 import { jevClient } from "../../../src/search/rerank/jev-client.js";
 import { CANDIDATE_FEATURES } from "../../../src/search/rerank/probe.js";
 import { PseudonymTable } from "../../../src/search/rerank/pseudonyms.js";
@@ -56,9 +56,6 @@ describe("candidate text (F4)", () => {
         "source: jamie",
         "date: said 2026-03-12; valid from 2026-03-12",
         "people: Lena Beispiel",
-        "title: Weekly hall meeting",
-        "quote: Black hooks stay out of stock until May",
-        "context: Lena Beispiel: We open the meeting. / Lena Beispiel: Black hooks stay out of stock until May, we order in spring. / Next point.",
         "status: confirmed",
         "history: supersedes an earlier entry",
       ].join("\n"),
@@ -72,23 +69,24 @@ describe("candidate text (F4)", () => {
 
   it("a feature without a value is left out; the order follows the list", () => {
     const { db, earlier, head } = seeded();
-    const result = candidateText(db, head(earlier), ["statement", "status", "details", "superseded", "source_type"]);
+    const result = candidateText(db, head(earlier), ["statement", "status", "superseded", "source_type"]);
     expect(result).toMatchObject({ text: "Black hooks are ordered every month.\nstatus: confirmed\nsource: jamie", sourceId: "jamie:m1" });
   });
 
   it("cuts each feature at its constant and the item at its ceiling", () => {
-    const { db, head } = seeded("T".repeat(FEATURE_MAX_CHARS * 3));
-    const long = addRule(db, { status: "confirmed", statement: "Hooks are counted in the hall in March.", sourceId: "jamie:m2", timestampS: 120, quote: "Q".repeat(FEATURE_MAX_CHARS * 3) });
+    const { db, head } = seeded();
+    const long = addRule(db, { status: "confirmed", statement: "Hooks are counted in the hall in March.", sourceId: "jamie:m2", timestampS: 120, speaker: "Lena ".repeat(FEATURE_MAX_CHARS) });
     const result = candidateText(db, head(long), CANDIDATE_FEATURES);
     if (!("text" in result)) throw new Error("withheld");
-    for (const line of result.text.split("\n")) expect(Array.from(line).length).toBeLessThanOrEqual((line.startsWith("context: ") ? CONTEXT_MAX_CHARS : FEATURE_MAX_CHARS) + "context: ".length);
+    for (const line of result.text.split("\n")) expect(Array.from(line).length).toBeLessThanOrEqual(FEATURE_MAX_CHARS + "people: ".length);
     expect(Array.from(result.text).length).toBeLessThanOrEqual(ITEM_MAX_CHARS);
   });
 
-  it("a secret in the source title drops that feature, counted; in the statement it withholds the head", () => {
-    const { db, id, head } = seeded(`Weekly ${SECRET}`);
-    const result = candidateText(db, head(id), ["statement", "subject_title", "status"]);
-    expect(result).toEqual({ text: "Black hooks are out of stock until May.\nstatus: confirmed", sourceId: "jamie:m2", dropped: 1, people: ["Lena Beispiel"] });
+  it("a secret in the speaker drops that feature, counted; in the statement it withholds the head", () => {
+    const { db, head } = seeded();
+    const id = addRule(db, { status: "confirmed", statement: "Black hooks are out of stock until May.", sourceId: "jamie:m2", timestampS: 120, speaker: `Weekly ${SECRET}` });
+    const result = candidateText(db, head(id), ["statement", "speaker_sender", "status"]);
+    expect(result).toMatchObject({ text: "Black hooks are out of stock until May.\nstatus: confirmed", sourceId: "jamie:m2", dropped: 1 });
     const leaky = addRule(db, { status: "confirmed", statement: `The token is ${SECRET} for now.` });
     expect(candidateText(db, head(leaky), ["statement"])).toEqual({ withheld: "secret" });
   });
@@ -96,7 +94,7 @@ describe("candidate text (F4)", () => {
   it("a head whose source is erased reads no source feature", () => {
     const { db, id, head } = seeded();
     tombstone(db, "source/jamie:m2");
-    expect(candidateText(db, head(id), ["statement", "source_type", "subject_title", "context"])).toEqual({
+    expect(candidateText(db, head(id), ["statement", "source_type", "speaker_sender"])).toEqual({
       text: "Black hooks are out of stock until May.",
       sourceId: null,
       dropped: 0,
@@ -114,11 +112,11 @@ describe("candidate text (F4)", () => {
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
     // a probe with features beyond the statement needs its table (R11): the case's, empty here
     const table = new PseudonymTable();
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "subject_title"], pseudonyms: () => table } });
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "source_type"], pseudonyms: () => table } });
     const r = await run(stores, { scopes: ["acme"], text: "hooks", include_proposals: true, limit: 50 }, NOW, SETTINGS, { b: null, c });
     expect(r.stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
     expect(jev.calls).toHaveLength(1);
-    expect(jev.calls[0]?.body).toContain("title: Weekly hall meeting");
+    expect(jev.calls[0]?.body).toContain("source: jamie");
   });
 });
 
@@ -136,20 +134,20 @@ describe("candidate text: what a source's erasure reaches (S-A) and secrets at t
     expect([...SOURCE_REDACTION_CLEARS].sort()).toEqual([...new Set(cleared)].sort());
   });
 
-  it("quote, details and the rule's speaker are tied to the source: reading one makes the source a D472 target", () => {
-    for (const feature of ["quote", "details", "speaker_sender", "subject_title", "context", "source_type"] as const) expect(tiedToSource(feature), feature).toBe(true);
+  it("the rule's speaker and the source's fields are tied to the source: reading one makes the source a D472 target", () => {
+    for (const feature of ["speaker_sender", "source_type"] as const) expect(tiedToSource(feature), feature).toBe(true);
     for (const feature of ["statement", "date_validity", "status", "superseded"] as const) expect(tiedToSource(feature), feature).toBe(false);
     const { db, id, head } = seeded();
-    expect(candidateText(db, head(id), ["statement", "quote"])).toMatchObject({ sourceId: "jamie:m2" });
+    expect(candidateText(db, head(id), ["statement", "speaker_sender"])).toMatchObject({ sourceId: "jamie:m2" });
   });
 
-  it("a head whose source is erased sends neither its quote nor its speaker", () => {
+  it("a head whose source is erased sends neither its kind nor its speaker", () => {
     const { db, id, head } = seeded();
     tombstone(db, "source/jamie:m2");
-    expect(candidateText(db, head(id), ["statement", "quote", "speaker_sender", "status"])).toEqual({ text: "Black hooks are out of stock until May.\nstatus: confirmed", sourceId: null, dropped: 0, people: [] });
+    expect(candidateText(db, head(id), ["statement", "source_type", "speaker_sender", "status"])).toEqual({ text: "Black hooks are out of stock until May.\nstatus: confirmed", sourceId: null, dropped: 0, people: [] });
   });
 
-  it("a source erased between read and send withdraws a request that carries only its quote (D472)", async () => {
+  it("a source erased between read and send withdraws a request that carries only its speaker (D472)", async () => {
     const { stores, db } = seeded();
     const erasedThenBusy = (): Reply => {
       tombstone(db, "source/jamie:m2");
@@ -158,16 +156,16 @@ describe("candidate text: what a source's erasure reaches (S-A) and secrets at t
     const jev = new FakeJev([erasedThenBusy, answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
     const table = new PseudonymTable();
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "quote"], pseudonyms: () => table } });
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "speaker_sender"], pseudonyms: () => table } });
     const r = await run(stores, { scopes: ["acme"], text: "hooks", include_proposals: true, limit: 50 }, NOW, SETTINGS, { b: null, c });
     expect(r.stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
     expect(jev.calls).toHaveLength(1);
   });
 
   it("a secret across the cut of a feature drops the whole feature; none of it is sent", () => {
-    const straddling = `${"T".repeat(FEATURE_MAX_CHARS - 10)} ${SECRET}`;
-    const { db, id, head } = seeded(straddling);
-    const result = candidateText(db, head(id), ["statement", "subject_title", "status"]);
-    expect(result).toEqual({ text: "Black hooks are out of stock until May.\nstatus: confirmed", sourceId: "jamie:m2", dropped: 1, people: ["Lena Beispiel"] });
+    const { db, head } = seeded();
+    const id = addRule(db, { status: "confirmed", statement: "Black hooks are out of stock until May.", sourceId: "jamie:m2", timestampS: 120, speaker: `${"T".repeat(FEATURE_MAX_CHARS - 10)} ${SECRET}` });
+    const result = candidateText(db, head(id), ["statement", "speaker_sender", "status"]);
+    expect(result).toMatchObject({ text: "Black hooks are out of stock until May.\nstatus: confirmed", sourceId: "jamie:m2", dropped: 1 });
   });
 });

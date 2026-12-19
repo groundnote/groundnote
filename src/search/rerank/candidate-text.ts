@@ -11,12 +11,6 @@ import type { CandidateFeature } from "./probe.js";
 
 /** Characters of one feature after its label; longer values are cut. */
 export const FEATURE_MAX_CHARS = 400;
-/** Characters of the context feature: the quote's section and its neighbours, or a window of a mail. */
-export const CONTEXT_MAX_CHARS = 900;
-/** Sections before and after the quote's section (variant D: neighbours, never a whole transcript). */
-export const CONTEXT_NEIGHBOURS = 1;
-/** Characters of a mail before and after its quote (variant D: never a whole mail or thread). */
-export const MAIL_WINDOW_CHARS = 300;
 /** Characters of one item, statement and features together. */
 export const ITEM_MAX_CHARS = 2000;
 
@@ -31,10 +25,6 @@ export const FEATURE_COLUMNS: Readonly<Record<CandidateFeature, readonly Column[
   source_type: ["source.kind"],
   date_validity: ["rule_version.said_at", "rule_version.valid_from", "rule_version.valid_until", "rule_version.expires_on"],
   speaker_sender: ["rule_version.speaker", "source.sender", "source_version.sender", "source_segment.speaker", "source_version_segment.speaker"],
-  subject_title: ["source.title", "source_version.title"],
-  quote: ["rule_version.quote"],
-  details: ["rule_version.details"],
-  context: ["source_segment.text", "source_segment.speaker", "source_version_segment.text", "source_version_segment.speaker", "source.excerpt", "source_version.excerpt"],
   status: ["rule_version.status"],
   superseded: ["rule_version.supersedes", "rule_version.superseded_by"],
 };
@@ -50,7 +40,6 @@ export function tiedToSource(feature: CandidateFeature): boolean {
 interface Row {
   statement: string;
   source_id: string;
-  quote: string;
   timestamp_s: number | null;
   said_at: string;
   speaker: string | null;
@@ -60,22 +49,18 @@ interface Row {
   supersedes: string | null;
   superseded_by: string | null;
   status: string;
-  details: string | null;
 }
 
 /** A source as it stands now: version 1 lives in `source`, every later one in `source_version`. */
 interface SourceNow {
   version: number;
   kind: string;
-  title: string | null;
   sender: string | null;
-  excerpt: string | null;
 }
 
 interface Segment {
   start_s: number;
   speaker: string | null;
-  text: string;
 }
 
 /** `people`: {@link peopleOf}, never sent as such: stage c replaces them with the case's pseudonyms (pseudonyms.ts) before anything leaves. */
@@ -93,25 +78,10 @@ function cut(text: string, max: number): string {
   return edge <= 0 ? "" : kept.slice(0, edge).trimEnd();
 }
 
-/** Leaf values of `details`, refs left out: an entity ref is an id, and no id leaves the instance. */
-function detailValues(details: string | null): string[] {
-  if (details === null) return [];
-  const out: string[] = [];
-  const walk = (value: unknown): void => {
-    if (typeof value === "string") {
-      if (!/^(entity|rule|source)\//.test(value)) out.push(value);
-    } else if (typeof value === "number" || typeof value === "boolean") out.push(String(value));
-    else if (Array.isArray(value)) value.forEach(walk);
-    else if (value !== null && typeof value === "object") Object.values(value).forEach(walk);
-  };
-  walk(JSON.parse(details) as unknown);
-  return out;
-}
-
 function sourceNow(db: Db, id: string): SourceNow | undefined {
-  const first = db.prepare("SELECT kind, title, sender, excerpt FROM source WHERE id = ?").get(id) as Omit<SourceNow, "version"> | undefined;
+  const first = db.prepare("SELECT kind, sender FROM source WHERE id = ?").get(id) as Omit<SourceNow, "version"> | undefined;
   if (first === undefined) return undefined;
-  const latest = db.prepare("SELECT version, title, sender, excerpt FROM source_version WHERE source_id = ? ORDER BY version DESC LIMIT 1").get(id) as
+  const latest = db.prepare("SELECT version, sender FROM source_version WHERE source_id = ? ORDER BY version DESC LIMIT 1").get(id) as
     | Omit<SourceNow, "kind">
     | undefined;
   return latest === undefined ? { version: 1, ...first } : { ...latest, kind: first.kind };
@@ -120,8 +90,8 @@ function sourceNow(db: Db, id: string): SourceNow | undefined {
 function segmentsNow(db: Db, id: string, version: number): Segment[] {
   return (
     version === 1
-      ? db.prepare("SELECT start_s, speaker, text FROM source_segment WHERE source_id = ? ORDER BY n").all(id)
-      : db.prepare("SELECT start_s, speaker, text FROM source_version_segment WHERE source_id = ? AND version = ? ORDER BY n").all(id, version)
+      ? db.prepare("SELECT start_s, speaker FROM source_segment WHERE source_id = ? ORDER BY n").all(id)
+      : db.prepare("SELECT start_s, speaker FROM source_version_segment WHERE source_id = ? AND version = ? ORDER BY n").all(id, version)
   ) as Segment[];
 }
 
@@ -154,21 +124,6 @@ export function peopleOfSource(db: Db, sourceId: string): string[] {
   return [...new Set(names.filter((n): n is string => n !== null && n.trim() !== ""))];
 }
 
-/** Where a window edge falls inside a word, the window begins after it or ends before it: no half word, no half number. */
-function wordWindow(text: string, from: number, to: number): string {
-  const start = from <= 0 ? 0 : text.slice(from).search(/\s/) + from;
-  const end = to >= text.length ? text.length : Math.max(start, text.slice(0, to).search(/\s\S*$/));
-  return start < from ? "" : text.slice(start, end).trim();
-}
-
-/** A feature's line, and the uncut text its value was taken from: the secret scan reads that (S-B). */
-interface Part {
-  line: string;
-  scan: string;
-  /** The line went through the shield already, the whole value before its window was cut (S3). */
-  shielded?: boolean;
-}
-
 /**
  * The text of one head for the features asked, in their order: the statement, then one `label: value` line per
  * feature with a value. A feature whose value holds a secret is left out and counted; a statement with one withholds
@@ -177,7 +132,7 @@ interface Part {
 export function candidateText(db: Db, candidate: Candidate, features: readonly CandidateFeature[], shield: (text: string) => string = (text) => text): CandidateText {
   const row = db
     .prepare(
-      `SELECT statement, source_id, quote, timestamp_s, said_at, speaker, valid_from, valid_until, expires_on, supersedes, superseded_by, status, details
+      `SELECT statement, source_id, timestamp_s, said_at, speaker, valid_from, valid_until, expires_on, supersedes, superseded_by, status
          FROM rule_version WHERE rule_id = ? AND version = ?`,
     )
     .get(candidate.ruleId, candidate.version) as Row | undefined;
@@ -187,63 +142,30 @@ export function candidateText(db: Db, candidate: Candidate, features: readonly C
   const source = redacted ? undefined : sourceNow(db, row.source_id);
   const segments = (): Segment[] => (source === undefined ? [] : segmentsNow(db, row.source_id, source.version));
   const at = (all: readonly Segment[]): number => (row.timestamp_s === null ? -1 : sectionAt(all, row.timestamp_s));
-  /** The quote's section and {@link CONTEXT_NEIGHBOURS} on each side. */
-  const around = (): Segment[] => {
-    const all = segments();
-    const i = at(all);
-    return i < 0 ? [] : all.slice(Math.max(0, i - CONTEXT_NEIGHBOURS), i + CONTEXT_NEIGHBOURS + 1);
-  };
-  const plain = (line: string): Part => ({ line, scan: line });
-  const value = (feature: CandidateFeature): Part | null => {
+  const value = (feature: CandidateFeature): string | null => {
     switch (feature) {
       case "statement":
         return null;
       case "source_type":
-        return source === undefined ? null : plain(`source: ${source.kind}`);
+        return source === undefined ? null : `source: ${source.kind}`;
       case "date_validity": {
         const parts = [`said ${row.said_at.slice(0, 10)}`, `valid from ${row.valid_from}`];
         if (row.valid_until !== null) parts.push(`valid until ${row.valid_until}`);
         if (row.expires_on !== null) parts.push(`expires ${row.expires_on}`);
-        return plain(`date: ${parts.join("; ")}`);
+        return `date: ${parts.join("; ")}`;
       }
       case "speaker_sender": {
         const all = segments();
         const own = all[at(all)]?.speaker ?? null;
         // as the table stores them: NFC, one space; „Wu  Li“ meets the key „Wu Li“ (review of #594, S2)
         const names = [...new Set([row.speaker, source?.sender ?? null, own].filter((n): n is string => n !== null && n.trim() !== "").map((n) => n.normalize("NFC").replace(/\s+/g, " ").trim()))];
-        return names.length === 0 ? null : plain(`people: ${names.join(", ")}`);
-      }
-      case "subject_title":
-        return source?.title === undefined || source.title === null ? null : plain(`title: ${source.title}`);
-      case "quote":
-        return plain(`quote: ${row.quote}`);
-      case "details": {
-        const values = detailValues(row.details);
-        return values.length === 0 ? null : plain(`details: ${values.join("; ")}`);
-      }
-      case "context": {
-        if (source === undefined) return null;
-        const sections = around();
-        if (sections.length > 0) {
-          const text = sections.map((s) => (s.speaker === null ? s.text : `${s.speaker}: ${s.text}`)).join(" / ");
-          return plain(`context: ${text}`);
-        }
-        if (source.excerpt === null) return null;
-        // S3: pseudonyms and masks read the whole mail first, then the window is cut at word edges, so an IBAN, a number
-        // or a name across the edge is masked whole and never sent in part
-        const mail = shield(source.excerpt);
-        const quote = shield(row.quote);
-        const quoteAt = mail.indexOf(quote);
-        if (quoteAt < 0) return null;
-        const window = wordWindow(mail, quoteAt - MAIL_WINDOW_CHARS, quoteAt + quote.length + MAIL_WINDOW_CHARS);
-        // the scan reads the whole mail: a secret across the window's edge is never sent in part
-        return { line: `context: ${window}`, scan: `context: ${source.excerpt}`, shielded: true };
+        return names.length === 0 ? null : `people: ${names.join(", ")}`;
       }
       case "status":
-        return plain(`status: ${row.status}`);
+        return `status: ${row.status}`;
       case "superseded": {
         const parts = [...(row.supersedes === null ? [] : ["supersedes an earlier entry"]), ...(row.superseded_by === null ? [] : ["superseded by a later entry"])];
-        return parts.length === 0 ? null : plain(`history: ${parts.join("; ")}`);
+        return parts.length === 0 ? null : `history: ${parts.join("; ")}`;
       }
     }
   };
@@ -263,14 +185,13 @@ export function candidateText(db: Db, candidate: Candidate, features: readonly C
     // read is read: the source counts for D472 even when its part is dropped, which withdraws more, never less
     if (tied) readSource = true;
     // S-B: the scan reads the whole value and the whole item with it, before any cut; a cut never halves a secret past it
-    if (findSecrets([part.scan]).length > 0 || findSecrets([[...full, part.scan].join("\n")]).length > 0) {
+    if (findSecrets([part]).length > 0 || findSecrets([[...full, part].join("\n")]).length > 0) {
       dropped += 1;
       continue;
     }
-    full.push(part.scan);
-    const label = part.line.slice(0, part.line.indexOf(": ") + 2);
-    const rest = part.line.slice(label.length);
-    const shown = cut(part.shielded === true ? rest : shield(rest), feature === "context" ? CONTEXT_MAX_CHARS : FEATURE_MAX_CHARS);
+    full.push(part);
+    const label = part.slice(0, part.indexOf(": ") + 2);
+    const shown = cut(shield(part.slice(label.length)), FEATURE_MAX_CHARS);
     if (shown !== "") lines.push(label + shown);
   }
   const text = cut(lines.join("\n"), ITEM_MAX_CHARS);

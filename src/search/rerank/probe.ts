@@ -7,8 +7,13 @@ import type { PseudonymTable } from "./pseudonyms.js";
  * byte for byte as without this file.
  */
 
-/** The parts of a candidate text, in the order they are sent; `statement` is today's text and always first. */
-export const CANDIDATE_FEATURES = ["statement", "source_type", "date_validity", "speaker_sender", "subject_title", "quote", "details", "context", "status", "superseded"] as const;
+/**
+ * The parts of a candidate text, in the order they are sent; `statement` is today's text and always first. Structured
+ * fields only: the free text features (quote, details, context, subject and title) were locked by variant A and taken
+ * out by the lead's decision R5 (V-29, 19.12.2026); bringing them back needs new code, names from the person register
+ * instead of a heuristic (eval/nutzen/SCHNITT.md, open point „Freitextmerkmale“).
+ */
+export const CANDIDATE_FEATURES = ["statement", "source_type", "date_validity", "speaker_sender", "status", "superseded"] as const;
 export type CandidateFeature = (typeof CANDIDATE_FEATURES)[number];
 
 /** Which heads stage c is given: `decided` is rule 12 (proposals never leave), `visible` every head the pool holds. */
