@@ -590,7 +590,7 @@ before it is read.
     | F1 | `StageCProbe` imported in `src/` only by probe.ts, candidate-text.ts, stage-c.ts, search.ts; `src/main.ts:105` builds `RerankStage` without it; `SearchRequest` and the scope entry (strict) refuse `probe`, `admit`, `features`; the input schema of the MCP search tool and the HTTP route has none of them | new `test/search/rerank/probe-boundary.test.ts`, `test/config/file.test.ts` |
     | F2 | `visible`: proposals in the body, at most 50 heads, order by score only, none appended unscored, Q10's weak head from every head; `decided` as today | `stage-c.test.ts` |
     | F3 | `pool` × `visible`: c filters every head, a+b order | `stage-c.test.ts` |
-    | F4 | one labelled part per feature from the columns above; `superseded` a flag; no id; cuts; a secret in a source title drops that feature, in a statement withholds the head; a source erased between read and send withdraws (D472) | new `test/search/rerank/candidate-text.test.ts` |
+    | F4 | one labelled part per feature from the columns above; `superseded` a flag; no id; cuts; a secret in a feature (built: the speaker) drops that feature, in a statement withholds the head; a source erased between read and send withdraws (D472) | new `test/search/rerank/candidate-text.test.ts` |
     | F5 | `request` reaches score and cover only, stages a and b unchanged; cut after it | `stage-c.test.ts` |
     | F6 | variants parse; unreleased feature, request or `visible` outside F1's scopes refused except dry run; dry run reads no key, sends nothing, writes no history, needs `--bestand`; a cache hit books 0, production and pool one answer set per pass, two passes two caches; output lines numbers only | eval tests beside the runner's |
 

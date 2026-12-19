@@ -17,11 +17,12 @@ export type Variant = (typeof VARIANTS)[number];
  * docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md),
  * cut to its structured features by variant A: source type, date and validity, status, the superseded mark, speaker and
  * sender only as consistent pseudonyms from the structured fields; only for privat and sylvester-ug. The free text
- * features are no longer in the enum (R5): naming one is an unknown feature. „Rollen und
+ * features are no longer in the enum (R5): naming one is an unknown feature. An explicit list, never the enum: a
+ * feature added to the enum stays unreleased until a PR names it here (review of #594, R14). „Rollen und
  * Zuständigkeiten“ has no column to read and no feature (stages-b-c.md §18.5). A request waits for a release of its
  * own: a PR changing these constants.
  */
-export const RELEASED_FEATURES: readonly CandidateFeature[] = CANDIDATE_FEATURES;
+export const RELEASED_FEATURES: readonly CandidateFeature[] = ["statement", "source_type", "date_validity", "speaker_sender", "status", "superseded"];
 export const RELEASED_REQUESTS: readonly string[] = [];
 /** The scopes of F1: only there may a probe admit proposals (`visible`). */
 export const VISIBLE_SCOPES: readonly string[] = ["privat", "sylvester-ug"];
@@ -93,10 +94,10 @@ export interface VariantPlan {
 }
 
 /** Before the first copy: anything not released ends `release-missing`; the dry run sends nothing and is excepted. */
-export function releaseCheck(plan: VariantPlan): void {
+export function releaseCheck(plan: VariantPlan, released: readonly CandidateFeature[] = RELEASED_FEATURES): void {
   if (plan.request !== undefined && !(plan.request in REQUESTS)) throw new UseRunError("usage", `unknown request ${plan.request}`);
   if (plan.dryRun) return;
-  const unreleased = plan.features.filter((f) => !RELEASED_FEATURES.includes(f));
+  const unreleased = plan.features.filter((f) => !released.includes(f));
   if (unreleased.length > 0) throw new UseRunError("release-missing", `features ${unreleased.join(", ")} are not released for a real run`);
   if (plan.request !== undefined && !RELEASED_REQUESTS.includes(plan.request)) throw new UseRunError("release-missing", `request ${plan.request} is not released for a real run`);
   if (!plan.variants.includes("jev-only")) return;

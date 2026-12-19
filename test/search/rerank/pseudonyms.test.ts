@@ -15,8 +15,8 @@ import { answerWith, API_KEY, FakeJev } from "./fake-jev.js";
 
 /**
  * Variant D (hq docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md):
- * one pseudonym table per measured case, the same person the same pseudonym in request, candidates, quotes and context;
- * no bank data, phone numbers, addresses or birth dates; context only the neighbouring sections. Every name invented.
+ * one pseudonym table per measured case, the same person the same pseudonym in request, candidates and passages; no
+ * bank data, phone numbers, addresses or birth dates. Free text features are gone (R5). Every name invented.
  */
 
 const ON: RerankerConfig = { enabled: true, provider: "typesafe", model: "jev-1.14.0", monthly_cap_usd: 5, monthly_cap_usd_per_grant: 1, monthly_cap_usd_agents: 1, timeout_ms: 600_000, threshold: 0.3, threshold_proactive: 0.3 };

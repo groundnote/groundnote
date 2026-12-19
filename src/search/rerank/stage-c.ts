@@ -232,7 +232,7 @@ export class RerankStage implements SearchStage {
     let withheld = 0;
     let dropped = 0;
     // variant D (§18.5): the case's one table learns every person of the scope's graph and of every head's source before
-    // any text is written, so request, candidates, quotes and context name a person alike; masks follow the names
+    // any text is written, so request, candidates and passages name a person alike; masks follow the names
     const tables = probe.pseudonyms;
     const table = tables === undefined ? null : tables();
     if (table !== null) {

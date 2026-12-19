@@ -4,8 +4,8 @@ import { FIRST_NAMES } from "./first-names.js";
 /**
  * Pseudonyms and the personal data filter of the measurement's probe (docs/search/stages-b-c.md §18.5), variant D of
  * Ruben's release (hq docs/konzepte/2026-12-17-jev-schattenbetrieb/entscheidungen/2026-12-18-2045-messung-zusatzfelder-und-abdeckung.md):
- * one table per measured case, so the same person carries the same pseudonym in the request, every candidate, every
- * quote and the context. A table that began anew per text would give one person several names.
+ * one table per measured case, so the same person carries the same pseudonym in the request, every candidate and every
+ * passage. A table that began anew per text would give one person several names.
  */
 
 /** A first or last name shorter than this stays: too many words of the language would match it. */
