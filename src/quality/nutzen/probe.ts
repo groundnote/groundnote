@@ -54,15 +54,17 @@ export function useSearchPort(db: Db, deps: UseSearchDeps): UseSearchPort {
       const answer = await search({ scopes: { open: () => db }, settings, stages: { b: deps.b, c: deps.c ?? null }, now: () => now, log: deps.log, output }, USE_CALLER, request);
       const heads = answer.bundles.map(({ head }): UseHead =>
         isPassageHead(head)
-          ? { ref: head.ref, passage: true, source: { kind: head.source.kind, id: head.source.id, quote: head.text, redacted: false }, trust: null }
+          ? { ref: head.ref, passage: true, source: { kind: head.source.kind, id: head.source.id, quote: head.text, redacted: false }, trust: null, status: null, reranker: head.rank.reranker }
           : {
               ref: head.ref,
               passage: false,
               source: { kind: head.source.kind, id: head.source.id, quote: head.source.quote, redacted: head.source.redacted !== undefined },
               trust: head.trust.level,
+              status: head.status,
+              reranker: head.rank.reranker,
             },
       );
-      return { heads, stageB: answer.stages.b.state, stageC: stageCKey(answer.stages.c) };
+      return { heads, stageB: answer.stages.b.state, stageC: stageCKey(answer.stages.c), abstained: answer.abstained?.reason ?? null, coverage: answer.coverage };
     },
   };
 }

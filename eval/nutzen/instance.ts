@@ -38,7 +38,8 @@ export type RunErrorCode =
   | "cost-cap"
   | "jev-model-mismatch"
   | "bestand-refused"
-  | "stage-c-missing";
+  | "stage-c-missing"
+  | "release-missing";
 
 /** An expected refusal: a code, and a message that names a file or a scope, never a value of it. */
 export class UseRunError extends Error {

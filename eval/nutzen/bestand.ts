@@ -27,6 +27,7 @@ const BLOCKED_PREFIX = "bestand.gesperrt.";
 const SCOPE_PREFIX = "bestand.bereich.";
 const PRESENT_PREFIX = "bestand.vorhanden.";
 const VERSION_PREFIX = "bestand.fassung.";
+const HIGHEST_PREFIX = "bestand.hoechste.";
 
 export interface Bestand {
   /** When the server wrote the list, unix seconds (`bestand.stand_utc`). */
@@ -60,6 +61,15 @@ export interface Bestand {
    * text, the version decimal without leading zeros. A row pair says the rule exists; only its versions say which text.
    */
   versions: ReadonlySet<string>;
+  /** `bestand.anzahl.hoechste`: the highest-version lines the server wrote; it must equal the lines read. */
+  highestCount: number;
+  /**
+   * The server's highest version per rule and source: SHA-256 of the same pair as {@link present},
+   * `rule/<id>@<rule.created_at>` or `source/<id>@<source.fetched_at>`, to the version (a source without `source_version`
+   * is 1). A copy whose own highest version is lower holds an old text: the server changed it
+   * after `freeze`, and only the current text may be sent (variant D, stages-b-c.md §18.5).
+   */
+  highest: ReadonlyMap<string, number>;
 }
 
 export const sha256Hex = (id: string): string => createHash("sha256").update(id, "utf8").digest("hex");
@@ -85,6 +95,7 @@ const REQUIRED = {
   blockedCount: "bestand.anzahl.gesperrt",
   presentCount: "bestand.anzahl.vorhanden",
   versionCount: "bestand.anzahl.fassungen",
+  highestCount: "bestand.anzahl.hoechste",
   rulesBefore: "bestand.anzahl.regeln_vor_stichtag",
   sourcesBefore: "bestand.anzahl.quellen_vor_stichtag",
   highestRule: "bestand.anzahl.regel_hoechste_nummer",
@@ -97,7 +108,7 @@ const refused = (scope: string, why: string): UseRunError => new UseRunError("be
 /**
  * Lines `key=number`; the keys of {@link REQUIRED} and one `bereich.<hex>` required, once each. A key under
  * `bestand.gesperrt.`, `bestand.vorhanden.`, `bestand.fassung.` or `bestand.bereich.` carries exactly 64 lower-case hex characters and the
- * value 1, and a hash appears once: a hash the
+ * value 1, one under `bestand.hoechste.` the same and a version of 1 or more, and a hash appears once: a hash the
  * server wrote in another form would block nothing, so it refuses the list instead of passing it. Null when it does not parse.
  */
 export function parseBestand(text: string): Bestand | null {
@@ -106,6 +117,7 @@ export function parseBestand(text: string): Bestand | null {
   const blocked = new Set<string>();
   const present = new Set<string>();
   const versions = new Set<string>();
+  const highest = new Map<string, number>();
   const sets = new Map<string, Set<string>>([
     [BLOCKED_PREFIX, blocked],
     [PRESENT_PREFIX, present],
@@ -122,6 +134,12 @@ export function parseBestand(text: string): Bestand | null {
     if (name !== undefined) {
       if (values.has(name)) return null;
       values.set(name, n);
+      continue;
+    }
+    if (key.startsWith(HIGHEST_PREFIX)) {
+      const hash = key.slice(HIGHEST_PREFIX.length);
+      if (!HEX64.test(hash) || n < 1 || highest.has(hash)) return null;
+      highest.set(hash, n);
       continue;
     }
     const prefix = [BLOCKED_PREFIX, PRESENT_PREFIX, VERSION_PREFIX, SCOPE_PREFIX].find((p) => key.startsWith(p));
@@ -150,6 +168,8 @@ export function parseBestand(text: string): Bestand | null {
     present,
     versionCount: v("versionCount"),
     versions,
+    highestCount: v("highestCount"),
+    highest,
   };
 }
 
@@ -171,6 +191,7 @@ export function readBestand(path: string, scope: string, now: Date): Bestand {
   if (bestand.blockedCount !== bestand.blocked.size) throw refused(scope, "holds another number of blocked hashes than bestand.anzahl.gesperrt");
   if (bestand.presentCount !== bestand.present.size) throw refused(scope, "holds another number of present pairs than bestand.anzahl.vorhanden");
   if (bestand.versionCount !== bestand.versions.size) throw refused(scope, "holds another number of version pairs than bestand.anzahl.fassungen");
+  if (bestand.highestCount !== bestand.highest.size) throw refused(scope, "holds another number of highest versions than bestand.anzahl.hoechste");
   // a list of another scope blocks that scope's ids, none of this one's: swapped files must not pass
   if (bestand.scopeHash !== sha256Hex(scope)) throw refused(scope, "was written for another scope");
   const nowS = Math.floor(now.getTime() / 1000);
@@ -286,6 +307,10 @@ export interface Withheld {
   versionRules: number;
   /** Sources held as rows, one of whose versions from 2 on has no pair, and not withheld already. */
   versionSources: number;
+  /** Rules whose highest version in the copy is below the server's (or taken from such a source), and not withheld already. */
+  outdatedRules: number;
+  /** Sources whose highest version in the copy is below the server's, and not withheld already. */
+  outdatedSources: number;
   /**
    * Source ids withheld (blocked, absent, a version missing) or holding a withheld statement, whatever withheld it: a
    * case expecting one is left out, as it would measure what may no longer be read.
@@ -328,14 +353,41 @@ export function withhold(db: Db, scope: string, bestand: Bestand, lexical: Lexic
   const versionRules = new Set(
     [...versionOf("SELECT rule_id AS id, version, changed_at AS at FROM rule_version").filter((v) => !heldVersion("rule", v)).map((v) => v.id), ...rulesOf(versionSources)].filter((id) => !rulesSoFar.has(id)),
   );
-  const withheldRules = [...ruleIds, ...absentRules, ...versionRules];
+  // a copy behind the server holds an old text: the current one may differ, so the whole rule or source stays back; a row
+  // the server names no highest version for is held as behind as well, since nothing says its text is the current one
+  const behind = (kind: "rule" | "source", row: { id: string; version: number; at: string }): boolean => {
+    // keyed by the pair of the positive list: a rule or source made anew under the same id never reads the old one's version
+    const server = bestand.highest.get(sha256Hex(`${kind}/${row.id}@${row.at}`));
+    return server === undefined || row.version < server;
+  };
+  const sourcesBefore = new Set([...sourcesSoFar, ...versionSources]);
+  const outdatedSources = versionOf("SELECT s.id, coalesce((SELECT max(v.version) FROM source_version v WHERE v.source_id = s.id), 1) AS version, s.fetched_at AS at FROM source s")
+    .filter((row) => !sourcesBefore.has(row.id) && behind("source", row))
+    .map((row) => row.id);
+  const rulesBefore = new Set([...rulesSoFar, ...versionRules]);
+  const outdatedRules = new Set(
+    [...versionOf("SELECT r.id, (SELECT max(v.version) FROM rule_version v WHERE v.rule_id = r.id) AS version, r.created_at AS at FROM rule r").filter((row) => behind("rule", row)).map((row) => row.id), ...rulesOf(outdatedSources)].filter(
+      (id) => !rulesBefore.has(id),
+    ),
+  );
+  const withheldRules = [...ruleIds, ...absentRules, ...versionRules, ...outdatedRules];
   const ofWithheld = withheldRules.length === 0 ? [] : (db.prepare("SELECT DISTINCT source_id FROM rule_version WHERE source_id IS NOT NULL AND rule_id IN (SELECT value FROM json_each(?))").pluck().all(JSON.stringify(withheldRules)) as string[]);
-  const tainted = new Set([...sources, ...absentSources, ...versionSources, ...ofWithheld]);
-  const counts = { rules: ruleIds.size, sources: sources.length, absentRules: absentRules.size, absentSources: absentSources.length, versionRules: versionRules.size, versionSources: versionSources.length, tainted };
+  const tainted = new Set([...sources, ...absentSources, ...versionSources, ...outdatedSources, ...ofWithheld]);
+  const counts = {
+    rules: ruleIds.size,
+    sources: sources.length,
+    absentRules: absentRules.size,
+    absentSources: absentSources.length,
+    versionRules: versionRules.size,
+    versionSources: versionSources.length,
+    outdatedRules: outdatedRules.size,
+    outdatedSources: outdatedSources.length,
+    tainted,
+  };
   const present = new Set(db.prepare("SELECT target FROM redaction").pluck().all() as string[]);
   const targets = [
     ...withheldRules.map((id) => `rule/${id}`),
-    ...[...sources, ...absentSources, ...versionSources].filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`),
+    ...[...sources, ...absentSources, ...versionSources, ...outdatedSources].filter((id) => !id.startsWith("manual:")).map((id) => `source/${id}`),
   ].filter((target) => !present.has(target));
   if (targets.length === 0) return counts;
   const described = targets.map((target) => describeTarget(db, target));

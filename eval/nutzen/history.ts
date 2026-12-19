@@ -4,6 +4,7 @@ import { z } from "zod";
 import { ScopeName } from "../../src/config/scope-name.js";
 import { Instant, RuleRef } from "../../src/domain/schemas.js";
 import { UseCaseId, UseSetError, checkPrivateFile } from "../../src/quality/nutzen/cases.js";
+import { CANDIDATE_FEATURES } from "../../src/search/rerank/probe.js";
 
 /**
  * The files of stage 1 below `<evalDir>/nutzen` (eval/nutzen/SCHNITT.md §3.1): `verlauf.jsonl` (append only, all
@@ -46,6 +47,8 @@ const JevNumbers = z
     stage_c: z.record(z.string().max(200), Int),
     /** Cases the two passes ranked differently; a network model may, so this is a number, not `unstable`. */
     rank_differs: Int,
+    /** Calls answered from the pass's replay cache (SCHNITT §7.12); absent before it. */
+    cache_hits: Int.optional(),
   })
   .strict();
 
@@ -54,8 +57,27 @@ const JevNumbers = z
  * counted in `cases` are those left after `faelle_ausgenommen`.
  */
 const BestandNumbers = z
-  .object({ stand_utc: Int, gesperrt_aussagen: Int, gesperrt_quellen: Int, nicht_vorhanden_aussagen: Int, nicht_vorhanden_quellen: Int, fassung_fehlt_aussagen: Int, fassung_fehlt_quellen: Int, faelle_ausgenommen: Int })
+  .object({
+    stand_utc: Int,
+    gesperrt_aussagen: Int,
+    gesperrt_quellen: Int,
+    nicht_vorhanden_aussagen: Int,
+    nicht_vorhanden_quellen: Int,
+    fassung_fehlt_aussagen: Int,
+    fassung_fehlt_quellen: Int,
+    /** Rules and sources the copy holds in an older version than the server (`bestand.hoechste`); absent in older lines. */
+    veraltet_aussagen: Int.optional(),
+    veraltet_quellen: Int.optional(),
+    faelle_ausgenommen: Int,
+  })
   .strict();
+
+/** SCHNITT §7.12: the variant of stage c, its features and request; absent in a line of a run without `--variant`. */
+const VariantFields = {
+  variant: z.enum(["production", "pool", "jev-only"]).optional(),
+  features: z.array(z.enum(CANDIDATE_FEATURES)).min(1).optional(),
+  request: z.string().regex(/^[a-z][a-z0-9-]{0,59}$/).optional(),
+};
 
 const Common = {
   at: Instant,
@@ -75,6 +97,7 @@ const Common = {
   changed: z.object({ lost: z.array(UseCaseId), won: z.array(UseCaseId) }).strict(),
   /** Positive cases with a top-5 hit: what `changed` of a later run is counted against once this line is the baseline. */
   top5_hits: z.array(UseCaseId),
+  ...VariantFields,
 };
 const Reported = {
   by_art: z.object({ question: ArtNumbers, mail: ArtNumbers }).strict(),
@@ -133,6 +156,7 @@ const BaselineCommon = {
   model: ModelName,
   jev_model: JevModelName,
   top5_hits: z.array(UseCaseId),
+  ...VariantFields,
 };
 
 export const Baseline = z.discriminatedUnion("v", [
@@ -211,8 +235,9 @@ export function readBaseline(scopeDir: string, scope: string): Baseline | null {
 
 /** The baseline of a history line; a line before V5 gives a baseline without the default request and the verdicts. */
 export function baselineOf(line: HistoryLine, setAt: Date): Baseline {
-  const { scope, at, cases_sha256, kept_sha256, frozen_sha256, stages, model, jev_model, top5_hits } = line;
-  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, ...(kept_sha256 === undefined ? {} : { kept_sha256 }), frozen_sha256, stages, model, jev_model, top5_hits };
+  const { scope, at, cases_sha256, kept_sha256, frozen_sha256, stages, model, jev_model, top5_hits, variant, features, request } = line;
+  const variantOf = { ...(variant === undefined ? {} : { variant }), ...(features === undefined ? {} : { features }), ...(request === undefined ? {} : { request }) };
+  const common = { scope, from: at, set_at: setAt.toISOString(), cases_sha256, ...(kept_sha256 === undefined ? {} : { kept_sha256 }), frozen_sha256, stages, model, jev_model, top5_hits, ...variantOf };
   return line.v === 1 ? { v: 1, ...common, metrics: line.metrics } : { v: 2, ...common, metrics: line.metrics, unconfirmed_wrong: line.reported.unconfirmed_wrong };
 }
 

@@ -42,6 +42,27 @@ search must run stage c; one that fell back (provider error, timeout, budget) st
 "nothing to rerank" counts as run. `baseline set` is the only way a baseline changes; `--from-line`
 is a line number of `verlauf.jsonl`, the default the scope's last line.
 
+`--variant production,pool,jev-only` (SCHNITT §7.12, with `--stages abc` only) measures variants of stage c on one run
+copy per scope: `production` as the server runs, `pool` with `search_order: "pool"` (both without the probe, byte for
+byte the server's stage c), `jev-only` with the probe of stages-b-c.md §18 (`admit: visible`). `--features` sets the
+candidate text of jev-only (default `statement`); sets apart by `;` are each a jev-only run of their own, the ablation in
+one run. A set beyond the statement runs without a variant in clear text, so the statement alone and a larger set are two
+separate runs, for example `--features statement` and then `--features statement,speaker_sender,date_validity,status`;
+the free text features `quote`, `details`, `context`, `subject_title` are gone (variant A, then R5): one of them
+is an unknown feature and ends with 64, the dry run too. `--request <name>` names a request of
+`requests.ts`. Anything not released (`RELEASED_FEATURES`, `RELEASED_REQUESTS`, jev-only outside `privat` and
+`sylvester-ug`) ends `release-missing` (69) before the first copy. Every pass starts the replay cache empty and runs the
+variants in order, so pool reads production's answers to the same bodies (`cache_hits`). Per variant: the numbers line,
+one line per case group (`frage`, `mail`: `top1`, `top5` with proposals, the status of the default request's rank-1 head;
+`negativ`: with a head, a scored head, abstained, below the reranker threshold, coverage), one `group=mail proactive`
+line (every mail case asked as the server answers a message unasked: `purpose: "message"`, the default request,
+stage c's `threshold_proactive`, the same limit; `cases`, `shown` with a head, `heads_shown`, `abstained`,
+`same_as_production` with the same shown set) and a `jev` line; one history
+line per variant with `variant`, `features` and `request`, and a baseline holds only for the same three.
+`--dry-run` reads no key and sends nothing: a recording client scores every head 1, so the verdict reads the full first
+ten (an upper bound); per variant and feature set `calls`, `cache_hits`, `ceiling_tokens`, `usd_ceiling`, at the end
+`dry total … fits=yes|no` against `--max-usd`. It writes no history and needs `--bestand` as a real run.
+
 The frozen copy does not know what the server redacted, rejected or withdrew after `freeze`. So `--stages abc` needs,
 for every scope it measures, `--bestand <scope>=<file>` (SCHNITT §7.11): the output of `groundnote-lesen bestand
 <scope> <seit>` on the server, a file of this user with mode 600 in a directory with mode 700. Lines `key=number`;
@@ -54,7 +75,10 @@ rule (`rule/<id>@<created_at>`) and source (`source/<id>@<fetched_at>`) the serv
 positive list: every rule and source of the copy without its pair is withheld, also when the server gave its number
 again after a restore; `bestand.anzahl.fassungen` with one `bestand.fassung.<sha256 hex>=1` per rule version
 (`rule/<id>#<version>@<changed_at>`) and source version from 2 on (`source/<id>#<version>@<fetched_at>`): a rule or
-source with one version of the copy without its pair is withheld whole; read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
+source with one version of the copy without its pair is withheld whole; `bestand.anzahl.hoechste` with one
+`bestand.hoechste.<sha256 hex>=<n>` per rule (`rule/<id>@<created_at>`) and source (`source/<id>@<fetched_at>`, 1 without a later version), the pairs of `vorhanden`: the
+server's highest version, and a rule or source the copy holds in a lower one is withheld whole with its cases
+(`veraltet_aussagen`, `veraltet_quellen`); read is every `bestand.gesperrt.<sha256 hex>=1`, the hash of a blocked target as
 `redaction.target` names it (`rule/<rule id>` or `source/<source id>`, UTF-8, lower-case hex), never of the bare id.
 Every hash has exactly 64 lower-case hex characters and the value 1; other keys are ignored. Without a file for a
 scope, or with one that does not parse, is older than 24 h, comes from the future, was written for another scope or
@@ -63,7 +87,7 @@ without it asks to freeze again), nothing is copied and nothing is sent (`bestan
 tombstoned in the run copy before the first search, together with every statement taken from a blocked source;
 cases whose expected source is blocked or holds a blocked statement are left out. Per scope one line
 `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=… nicht_vorhanden_quellen=…
-fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` comes before the numbers line. A case is left
+fassung_fehlt_aussagen=… fassung_fehlt_quellen=… veraltet_aussagen=… veraltet_quellen=… faelle_ausgenommen=…` comes before the numbers line. A case is left
 out when its expected source is withheld or holds a withheld statement, whatever withheld it. A baseline holds only
 for the same cases measured (`kept_sha256`). One set before that key existed still holds with stages `a` and `ab`,
 which measure every case of the file; with stage c it holds for no run, and `baseline set` refuses a stage c line

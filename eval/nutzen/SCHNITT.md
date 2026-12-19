@@ -472,9 +472,156 @@ before it is read.
     `targetsSendable`, `passageForJudge`) and stage a withhold them; a list of its own beside those filters would be a
     second path to keep in step. Stricter than the server: a statement taken from a blocked source is withheld as
     well, its wording comes from that source. Cases whose expected source is blocked, or is the source of a blocked
-    statement, are left out of the run, counted, never sent. Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=…
-    nicht_vorhanden_quellen=… fassung_fehlt_aussagen=… fassung_fehlt_quellen=… faelle_ausgenommen=…` and
-    `reported.bestand`; neither carries a hash or an id.
+    statement, are left out of the run, counted, never sent. The server's highest version per rule and source
+    (`bestand.hoechste.<sha256 of rule/<id>@<created_at> or source/<id>@<fetched_at>>=<n>`, the pair of `vorhanden`, a source without `source_version` is 1, counted in
+    `bestand.anzahl.hoechste`, required, read as strictly as the pairs) withholds whole what the copy holds in a lower
+    version: the server changed its text after `freeze`, and only the current text may leave (2026-12-19, variant D of
+    §7.12). Per scope `<scope> bestand gesperrt_aussagen=… gesperrt_quellen=… nicht_vorhanden_aussagen=…
+    nicht_vorhanden_quellen=… fassung_fehlt_aussagen=… fassung_fehlt_quellen=… veraltet_aussagen=… veraltet_quellen=…
+    faelle_ausgenommen=…` and `reported.bestand`; neither carries a hash or an id.
+12. **F1: variants of stage c measured on the product path** (V-29, draft 2026-12-18; built 2026-12-18: probe,
+    admission, candidate text, request, variants, release switch, replay cache, dry run and the wiring into `run`;
+    deviation: within a pass the variants run one after the other over all cases, not case by case, which keeps the
+    cache per pass and production before pool). Operator order F1, Ruben 18.12.2026, release: „Ja, für die kontrollierte Messung mit echten
+    Vorschlagssätzen aus privat und sylvester-ug … Noch keine produktive Erweiterung“. Extra fields (variants 6, 7 and
+    the feature ablation) wait for a release of their own: built behind a switch, sent only after it.
+
+    **Context.** The runner measures (1) `--stages ab` and (2) `--stages abc` as the server runs. (3) is
+    `search_order: "pool"` of groundnote#592 (docs/search/stages-b-c.md §17). (4) to (7) need what the product refuses:
+    proposals never go to stage c (rule 12 of stages-b-c.md; `rerankable`, `src/search/search.ts:255`, applied in
+    `runStageC` `:514`, in `scopeHeads` for the weak head of Q10 `:281` and for the appended heads `:291`), the candidate
+    text is the statement alone (`statementOf` in `src/search/rerank/stage-c.ts`), the request is the search text
+    (`start`: `query.text ?? terms`). A copy of these functions in `eval/` would measure the copy. The cut puts one
+    narrow option into the product path instead.
+
+    **Decision (proposed): one probe option on the stage c port, set only by the runner.**
+
+    ```ts
+    // src/search/rerank/probe.ts (new): no config key, no request field, never passed by src/main.ts
+    // built after R5: the structured features only, see Open (d)
+    export const CANDIDATE_FEATURES = ["statement", "source_type", "date_validity", "speaker_sender", "status", "superseded"] as const;
+    export type CandidateFeature = (typeof CANDIDATE_FEATURES)[number];
+    export interface StageCProbe {
+      /** "decided": rule 12 (`rerankable`). "visible": every head the pool holds, proposals too, the first RERANK_CANDIDATES. */
+      admit: "decided" | "visible";
+      /** In this order, "statement" first and required; ["statement"] is today's text. */
+      features: readonly CandidateFeature[];
+      /** Stage c's request (score and cover) from the search text and purpose: no Db, no candidate. Absent: today's. */
+      request?: (text: string, purpose: "lookup" | "message") => string;
+    }
+    // RerankStageDeps.probe?: StageCProbe
+    // RerankSearchStage.admission?(): "decided" | "visible"      absent = "decided"
+    ```
+
+    | Field | Single writer | Read by | Breaking |
+    |---|---|---|---|
+    | `RerankStageDeps.probe` | `useStageC` (`eval/nutzen/jev.ts`) only | `RerankStage.start` (`run`: text, request), `cover` | no: optional, absent = today |
+    | `RerankSearchStage.admission?()` | `RerankStage`, from `probe.admit` | `search()`: `runStageC` filter, `scopeHeads` (`:281`, `:291`) through one `admitted()` | no |
+    | `scopes[].search_order` | operator (`groundnote.json`); in a run copy `useConfig` | as #592 §17.5 | no (#592's contract) |
+    | `variant`, `features`, `request` of a history line | `run` | `validFor`, `report` | no: absent = `production` |
+
+    | # | Variant | stages | `search_order` | probe | JEV |
+    |---|---|---|---|---|---|
+    | 1 | without JEV | ab | – | – | – |
+    | 2 | production | abc | reranker | none | 1.14 |
+    | 3 | pool (order rule without a model) | abc | pool | none | 1.14, the answers of 2 |
+    | 4, 5 | jev-only | abc | reranker | `visible`, `["statement"]` | 1.14, 1.16 |
+    | 6 | more information | abc | reranker | `visible`, released features | per release |
+    | 7 | request and information | abc | reranker | as 6, named `request` | per release |
+    | ablation | one feature each | abc | reranker | `visible`, `["statement", f]` | per release |
+
+    Order rule and model apart: 2 against 3 differ in order only (same JEV answers, below); 2 against 4 in what the
+    model sees; 4 against 5 in the model. With `visible` no head is appended unscored: every pool head up to 50 is
+    scored, a head below the threshold drops, the rest go by score; heads past 50 drop whatever their status (effect 3
+    of §17.2 in stages-b-c.md, widened to proposals), a measured consequence. `pool` with `visible` is allowed (c filters
+    every head, a+b order) for a later cross check. Variants 1 to 3 set no probe, so they run today's code byte for byte.
+
+    **Candidate text** (`src/search/rerank/candidate-text.ts`, new, product code, used by `run` and `cover`):
+
+    | Feature | Read from | Sent as |
+    |---|---|---|
+    | `statement` | `rule_version.statement` | as today |
+    | `source_type` | `source.kind` | the kind |
+    | `date_validity` | `rule_version.said_at`, `valid_from`, `valid_until`, `expires_on` | calendar days |
+    | `speaker_sender` | `rule_version.speaker`, `source.sender`, `source_segment.speaker` | names |
+    | `status` | `rule_version.status` | the status |
+    | `superseded` | `rule_version.supersedes`, `superseded_by` | a flag, never an id |
+
+    Limits in product code, never left to the runner: each feature cut at a code constant, each item at a ceiling, the
+    request after `request` cut to `MAX_REQUEST_CHARS` as today. Under a probe every item passes `findSecrets` (D406):
+    a feature with a hit is left out, an item whose statement hits is withheld from c, both counted, neither sent. The
+    targets of D472 gain `source/<id>` for every head whose text reads its source, so an erasure between read and send
+    withdraws the request; a head whose source is redacted reads no source feature. No id, ref or scope name in any text.
+
+    **Runner.**
+
+    - `run --stages abc --model <granite> --jev-model <m> --variant production,pool,jev-only [--features <list>]
+      [--request <name>] [--dry-run] [--max-usd <n>] --bestand <s>=<file> ...`. Requests are named, deterministic,
+      model-free functions in `eval/nutzen/requests.ts`.
+    - Release switch: `eval/nutzen/variants.ts` holds `RELEASED_FEATURES` and `RELEASED_REQUESTS = []`; built: the six
+      structured features `statement`, `source_type`, `date_validity`, `status`, `superseded`, `speaker_sender` (variant
+      D cut by variant A), the whole enum since R5; the free text features `quote`, `details`, `context`,
+      `subject_title` are gone from the code and end as an unknown feature with 64 before any copy, the dry run too
+      (Open (d)). `source.thread` was never read. `visible` only for `privat` and `sylvester-ug`, the scopes of
+      F1. Anything else not released ends `release-missing` (69) before the first copy; `--dry-run` excepted, which sends
+      nothing. A release is a PR changing the constant, with Ruben's wording and date.
+    - Replay cache: in `JevGuard`, keyed by SHA-256 of model and body, in memory only, one per pass. A hit books nothing
+      and is counted (`cache_hits`). Each pass has its own cache, so `rank_differs` still measures JEV's own variance; one
+      cache over both passes would make it 0 by construction. Within a pass the variants run per case, production
+      before pool, so pool reads production's answers (same body: T9 of #592).
+    - Dry run: reads no key; a recording client answers every head with score 1 and no usage, so `cover` reads the full
+      first ten (an upper bound). Per variant: calls, cache hits, booked ceiling tokens, USD ceiling, fits the cap or
+      not. Sends nothing, writes no history, needs `--bestand` as a real run (the heads after the tombstones decide the
+      bodies); no flag skips the list.
+    - Cap: one `--max-usd` over all variants of a run, default and ceiling as item 10; a matrix above it is split over
+      runs, the dry run gives the sum.
+    - Output, numbers only, per scope, variant and group (`frage`, `mail`, `negativ`): relevance `top1`, `top5` (with
+      proposals, any status, today's metrics); confirmation over the default request: rank-1 head confirmed,
+      unconfirmed and marked (`trust.level: "unconfirmed"`), unconfirmed and unmarked (must be 0); negative cases: with a
+      head, `abstained`, of which `below-reranker-threshold`, coverage `none`, `partial`, `reached`. `UseSearchPort`'s
+      answer gains `abstained` and `coverage` (`src/quality/nutzen/probe.ts`, additive). No id, ref, text or score.
+    - History and baseline: the line gains `variant`, `features`, `request`; a baseline holds only for the same three.
+
+    **Tests, red before green** (fixtures invented):
+
+    | # | Proves | Where |
+    |---|---|---|
+    | F0 | without a probe: JEV score and verdict bodies (recording client), answer, `abstained`, `stages`, `search_log` row equal to the head before the cut; green on the head, a guard | `test/search/rerank/stage-c.test.ts` |
+    | F1 | `StageCProbe` imported in `src/` only by probe.ts, candidate-text.ts, stage-c.ts, search.ts; `src/main.ts:105` builds `RerankStage` without it; `SearchRequest` and the scope entry (strict) refuse `probe`, `admit`, `features`; the input schema of the MCP search tool and the HTTP route has none of them | new `test/search/rerank/probe-boundary.test.ts`, `test/config/file.test.ts` |
+    | F2 | `visible`: proposals in the body, at most 50 heads, order by score only, none appended unscored, Q10's weak head from every head; `decided` as today | `stage-c.test.ts` |
+    | F3 | `pool` × `visible`: c filters every head, a+b order | `stage-c.test.ts` |
+    | F4 | one labelled part per feature from the columns above; `superseded` a flag; no id; cuts; a secret in a feature (built: the speaker) drops that feature, in a statement withholds the head; a source erased between read and send withdraws (D472) | new `test/search/rerank/candidate-text.test.ts` |
+    | F5 | `request` reaches score and cover only, stages a and b unchanged; cut after it | `stage-c.test.ts` |
+    | F6 | variants parse; unreleased feature, request or `visible` outside F1's scopes refused except dry run; dry run reads no key, sends nothing, writes no history, needs `--bestand`; a cache hit books 0, production and pool one answer set per pass, two passes two caches; output lines numbers only | eval tests beside the runner's |
+
+    Commits: (1) `test(search): pin stage c bodies and add probe admission cases` (F0 green, F1 to F3 red); (2)
+    `feat(search): add an internal stage c probe for admission`; (3) `test(search): …candidate text` (F4 red); (4)
+    `feat(search): build the stage c candidate text from features`; (5) test F5, (6) feat request; (7) `test(eval): …`
+    (F6 red); (8) `feat(eval): measure F1 variants with dry run and replay cache`; (9) docs: stages-b-c.md new §18, rule
+    12 names the probe as the one exception no configuration, request or tool reaches; this item; README. Base: #591
+    and #592 merged (`--stages abc`, the list, `search_order`, `inPoolOrder`).
+
+    **Alternatives.** `SearchDeps.probe`: SearchDeps is built at every runtime entry (MCP, HTTP, proactive, knowledge),
+    each a place to set it; the stage port already carries c's behaviour per scope (#592 `orderOf`) and only
+    `src/main.ts` and the runner build `RerankStage`. A config key: every operator config and image reaches it, and the
+    release excludes a production extension. A copy in `eval/`: measures the copy, drifts with every change of
+    `runStageC` or `scopeHeads`. An environment variable: reachable in production containers, no test bounds who sets
+    it. A free text function from the runner instead of the feature enum: secret filter, cuts and D472 targets would
+    hang on eval code; with the enum they stay in tested product code that a later release reuses.
+
+    **Open.** (a) The sum for F1 after the dry run (money, Ruben). (b) Whether variant 7's „Prompts“ include the JEV
+    question and criteria (code constants in `jev-client.ts`) or only the request; this cut covers the request.
+    (c) groundnote AGENTS.md asks for an issue before a change that touches approval; proposals reaching stage c under
+    the probe are close to it. **Decided (lead of V-29, 19.12.2026): no issue** under CONTRIBUTING.md:119. The change
+    touches no approval path of production: the seam is reached only through eval (no configuration key, request field
+    or tool sets the probe), without a probe stage c runs byte for byte as main (test F0, `probe-boundary.test.ts`).
+    Sending proposals to stage c in the measurement is covered by the operator's release F1 of 18.12.2026. Follow-up in
+    the project V-29.
+    (d) **Freitextmerkmale.** Quote, details, context, subject and title are no feature. State: three security rounds
+    on the name heuristic (comma, ue and NFD forms, third parties without a title, initials, „von“/„de“, foreign closing
+    formulas, numbers without separators) stayed incomplete; the lead's decision variant A (19.12.2026) locked free
+    text, R5 took the code out (dead code stays out of the repository). The way back: names from groundnote's own person
+    register (graph, sender, participants) instead of a heuristic, a new security review and a new operator release.
 
 ## Implementation notes (stage 1 and the core, 2026-11-17)
 

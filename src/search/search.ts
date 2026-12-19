@@ -23,6 +23,7 @@ import { rrf } from "./fusion.js";
 import { dateWeight, queryWindows } from "./query-dates.js";
 import { buildPassageBundle, passageStands, type PassageCheckState, type PassageHeadHit } from "./passage-bundle.js";
 import { EMPTY_POOL, passageCandidate, passagePool, passagesWanted, RERANK_PASSAGES, type PassageHit, type PassagePool } from "./passage-search.js";
+import type { StageCAdmission } from "./rerank/probe.js";
 import { COVERAGE_CANDIDATES, passageForJudge, RERANK_CANDIDATES } from "./rerank/stage-c.js";
 import { SEMANTIC_DEADLINE_MS } from "./semantic/stage-b.js";
 import { errorFields, STAGE_OFF, type Candidate, type PassageCandidate, type PassageOutcome, type SearchStage, type StageInput, type StageOutcome, type StageQuery, type StageRequest } from "./stage.js";
@@ -56,6 +57,8 @@ export interface RerankSearchStage extends SearchStage {
   readonly timeoutMs: number;
   /** `"pool"`: the heads stage c keeps in the scope stand in a+b order (stages-b-c.md §17); absent counts as `"reranker"`. */
   orderOf?(scope: string): SearchOrder;
+  /** Which heads stage c is given; `"visible"` only under the measurement's probe (stages-b-c.md §18). Absent counts as `"decided"`. */
+  admission?(): StageCAdmission;
   /** The coverage verdict over the kept heads of one scope; null when none was given. */
   cover?(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
 }
@@ -263,6 +266,14 @@ function rerankable(candidate: Merged): boolean {
   return candidate.row.status === "confirmed" || candidate.row.status === "superseded";
 }
 
+/**
+ * The heads stage c is given: rule 12 ({@link rerankable}) unless the measurement's probe admits every visible head
+ * (stages-b-c.md §18). One test for the three places that ask it, so the probe cannot widen one and not the others.
+ */
+function admitted(stageC: RerankSearchStage | null): (candidate: Merged) => boolean {
+  return stageC?.admission?.() === "visible" ? () => true : rerankable;
+}
+
 function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
   return {
     text: request.text,
@@ -279,10 +290,10 @@ function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
  * them; otherwise `min_coverage` (only when > 0). `keepWeak`: stage c ran on this scope and put every head below
  * its threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
  */
-function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, minCoverage: number, keepWeak: boolean): HeadHit[] {
+function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, minCoverage: number, keepWeak: boolean, admit: (candidate: Merged) => boolean): HeadHit[] {
   const bySeq = new Map(candidates.map((c) => [c.row.seq, c]));
   const covered = (c: Merged): boolean => minCoverage === 0 || (c.coverage ?? 0) >= minCoverage;
-  const best = keepWeak ? candidates.find((c) => rerankable(c) && covered(c)) : undefined;
+  const best = keepWeak ? candidates.find((c) => admit(c) && covered(c)) : undefined;
   const kept: { merged: Merged; reranker: number | null; weak?: true }[] =
     reranked === null
       ? candidates.filter(covered).map((merged) => ({ merged, reranker: null }))
@@ -292,7 +303,7 @@ function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[
             const merged = bySeq.get(r.seq);
             return merged === undefined ? [] : [{ merged, reranker: r.score }];
           }),
-          ...candidates.filter((c) => !rerankable(c) && covered(c)).map((merged) => ({ merged, reranker: null })),
+          ...candidates.filter((c) => !admit(c) && covered(c)).map((merged) => ({ merged, reranker: null })),
         ];
   return kept.map(({ merged: c, reranker, weak }) => ({
     row: c.row,
@@ -531,7 +542,7 @@ async function runStageC(
     return await Promise.all(
       results.map(async ({ scope, db, result, passages }): Promise<CRun> => {
         const candidates: Candidate[] = result.candidates
-          .filter(rerankable)
+          .filter(admitted(stageC))
           .slice(0, RERANK_CANDIDATES)
           .map((c) => ({ scope, ruleId: c.row.rule_id, seq: c.row.seq, version: c.row.version, score: c.rankRrf ?? c.score ?? 0 }));
         const offered = passages.heads.slice(0, RERANK_PASSAGES).map((h) => passageCandidate(scope, h));
@@ -770,7 +781,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     const c = cStates[i]?.outcome;
     const reranked = c?.state === "ran" ? c.candidates : null;
     const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
-    const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak);
+    const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak, admitted(deps.stages.c));
     const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, cStates[i]?.withheld ?? new Set(), settings.minCoverage);
     const heads = mergeHeads(rules, pieces, reranked !== null);
     // §17.3: a scope with `search_order: "pool"` shows the same heads in a+b order
