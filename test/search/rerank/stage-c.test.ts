@@ -791,7 +791,7 @@ describe("order apart from scoring (search_order, stages-b-c.md §17)", () => {
     expect(names(w, r)).toEqual(["C2", "P1"]);
     // the delivered C2 at 0.6 alone would claim covered
     expect(r.coverage).toBe(expected);
-    const dropped = lines.filter((line) => line.includes("coverage-verdict-dropped"));
+    const dropped = lines.filter((line) => line.includes("coverage-verdict-capped"));
     expect(dropped).toHaveLength(1);
     for (const s of Object.values(STATEMENTS)) expect(dropped[0]).not.toContain(s);
   });

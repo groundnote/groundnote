@@ -888,7 +888,7 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
       if (given === null) return [];
       if (candidates.every((k) => deliveredRules.has(`${scope}\u0000${ruleRef(k.ruleId)}`))) return [{ verdict: given, voided: false }];
       // a judged head was erased meanwhile or cut from the delivery: the verdict judged more than the agent gets
-      deps.log.info("coverage-verdict-dropped", { scope, judged: candidates.length });
+      deps.log.info("coverage-verdict-capped", { scope, judged: candidates.length });
       return [{ verdict: given, voided: true }];
     }),
   );

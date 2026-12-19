@@ -660,7 +660,8 @@ Consequences:
 - **Coverage** comes from the delivered bundles (§17.10), so at a small `limit` a `"pool"` answer that delivers a
   proposal first claims less than c's order would: deliberately, it says what the agent gets.
 - **Proactive** decision equals today's: the set before `limit` is today's set, so an empty answer stays empty and
-  `threshold_proactive` holds. Abstention, its reason and `best_coverage` stay as well.
+  `threshold_proactive` holds. Abstention, its reason and `best_coverage` stay as well, except where every shown head of
+  a `"pool"` scope up to `limit` is erased between the stages (TR2, T10 in §17.7): that answer is empty and abstains.
 - **Rank 1 is not certainly the measured a+b rank 1.** It differs where the a+b first head is a confirmed or superseded
   head that c drops (2 or 3), or, with `min_coverage` above 0, where a scored head below it stays (4). `privat` holds 34
   confirmed of 877 rules, so the filter touches few heads; whether one of the 23 right rank-1 heads is among them only the
@@ -788,10 +789,10 @@ delivered, not fed by what is not, and it only lowers.
    `COVERAGE_CANDIDATES`; no call when a scope delivers none. Same question and request form to TypeSafe
    (`coverageAsk(query, statements)`), only the list differs; the statements are a subset of what stage c of the same
    search already sent, so nothing new leaves. Still in parallel with `runCheck` (latency as today). After the bundles
-   and the cut: if a judged head is not delivered (F3, F4), the verdict counts as not given, as a failed call does today
-   (D332), with a log line without content. Built with a ceiling instead (S4, R7, 19.12.2026): voiding must not raise the
-   claim, and fewer heads never answer more, so such a verdict still lowers: its ceiling is the lower of what it says
-   and `partial` (0.1 → `none`, 0.3 and 0.9 → `partial`). A failed call stays not given, as in D332. Several scopes: the best verdict, as today. Cost: never more calls than
+   and the cut: if a judged head is not delivered (F3, F4), the verdict is capped (S4, R7, 19.12.2026): it judged more
+   than the agent gets, and fewer heads never answer more, so it still lowers, but allows at most the lower of its own
+   ceiling and `partial` (0.1 → `none`, 0.3 and 0.9 → `partial`), with the log line `coverage-verdict-capped` without
+   content. A failed call stays not given, as in D332. Several scopes: the verdict that allows the most, as today. Cost: never more calls than
    today, fewer statements when `limit` or the cut keeps fewer heads, no call where no scored rule head is delivered.
    Passages stay out of the verdict: J1's bounds (`COVERAGE_NONE_BELOW`, `COVERAGE_PARTIAL_BELOW`) were measured on rule
    statements, and adding passages is a re-measure.
@@ -807,6 +808,10 @@ delivered, not fed by what is not, and it only lowers.
    bundles alone: the size cap measures the whole answer (stages, query, `live`), so the bundles alone cannot give the
    count. The provisional answer carries `coverage: "partial"`, the longest word, so the final answer never fits fewer
    bundles than counted; the tool counts and renders with one function, `cappedAnswer` in `compact.ts`.
+   Deliberate exception to „stricter than `main`“ (R12): where only passages are delivered, as in c's order at `limit` 1
+   with a passage at 0.9 before a rule at 0.7, no scored rule head is delivered, so there is no verdict call, and
+   coverage comes from the passage's score alone (`covered`), even where a verdict over the rule would have said 0.1.
+   The agent receives the passage, and the verdict never judges passages (point 2).
 
 **Consequences for scopes in c's order** (deliberate, „grundsätzlich“; not byte-equal in every case):
 

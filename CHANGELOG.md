@@ -20,8 +20,8 @@ All notable changes to this project are documented here. The format follows
 
 - `coverage` and the JEV verdict are assessed on what the agent receives: the scores of the delivered bundles after
   `limit`, redactions and, over MCP, the size cap, in every `search_order`; the verdict judges the delivered scored rule
-  heads in delivered order (at most ten, no call without one) and counts as not given when a judged head is not
-  delivered in the end. An MCP answer whose first bundle alone exceeds the cap claims `partial`. Before, both read
+  heads in delivered order (at most ten, no call without one); when a judged head is not delivered in the end, it
+  allows at most the lower of its own ceiling and `partial` (D332). An MCP answer whose first bundle alone exceeds the cap claims `partial`. Before, both read
   stage c's first ten kept heads, whatever `limit`, the order or the cap let through (stages-b-c.md §17.10).
 
 ## [0.5.3] - 2026-12-15
