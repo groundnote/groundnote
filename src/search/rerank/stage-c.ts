@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import type { RerankerConfig } from "../../config/file.js";
+import type { RerankerConfig, SearchOrder } from "../../config/file.js";
 import type { Db } from "../../db/connection.js";
 import type { OpsStore } from "../../db/ops-store.js";
 import { redactedIds, targetsSendable } from "../../domain/redacted.js";
@@ -26,6 +26,8 @@ export const RERANK_CALLS_PER_INSTANCE = 8;
 export interface RerankScope {
   name: string;
   reranker: boolean;
+  /** `scopes[].search_order`; absent counts as `"reranker"`, the schema's default. */
+  search_order?: SearchOrder;
   providers_allowed: readonly string[];
 }
 
@@ -214,6 +216,11 @@ export class RerankStage implements SearchStage {
     if (!reranker.enabled || client === null) return "off";
     if (!scopes.some((scope) => this.availability(scope) === null)) return "off";
     return this.#reachedCap(grantId, now()) === null ? "on" : "budget";
+  }
+
+  /** The order of the heads stage c keeps in a search of the scope (stages-b-c.md §17); an unknown scope counts as `"reranker"`. */
+  orderOf(scope: string): SearchOrder {
+    return this.deps.scopes.find((s) => s.name === scope)?.search_order ?? "reranker";
   }
 
   availability(scope: string): StageState | null {

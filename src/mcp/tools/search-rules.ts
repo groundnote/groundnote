@@ -1,8 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { checkAccess } from "../../auth/scope-check.js";
 import { searchSettings } from "../../domain/rules.js";
-import { cappedFull, compactResponse } from "../../search/compact.js";
-import { SearchToolRequest, type CompactSearchResponse, type FullSearchAnswer } from "../../search/schemas.js";
+import { cappedAnswer } from "../../search/compact.js";
+import { SearchToolRequest, type CompactSearchResponse, type FullSearchAnswer, type SearchResponse } from "../../search/schemas.js";
 import { search } from "../../search/search.js";
 import { TRUST_LIMIT } from "../../trust/schemas.js";
 import type { ToolContext } from "../context.js";
@@ -42,12 +42,19 @@ export function registerSearchRules(server: McpServer, ctx: ToolContext): void {
     ({ detail, ...request }) =>
       runToolAsync(ctx.log, "search_rules", async () => {
         checkAccess(ctx.caller, { operation: "search", scopes: request.scopes, crossScope: request.cross_scope }, ctx);
+        // coverage is assessed on the bundles this answer delivers (stages-b-c.md §17.10); search() asks once, with the
+        // answer it returns but for the coverage word, so that rendering is kept and only the word replaced
+        let rendered: CompactSearchResponse | FullSearchAnswer | undefined;
+        const delivered = (answer: SearchResponse): number => {
+          rendered = cappedAnswer(answer, detail, answerChars);
+          return rendered.bundles.length;
+        };
         const full = await search(
-          { scopes: ctx.scopes, settings: searchSettings(ctx.config), stages: ctx.stages, now: ctx.now, log: ctx.log, output: ctx.memory.searchOutput },
+          { scopes: ctx.scopes, settings: searchSettings(ctx.config), stages: ctx.stages, now: ctx.now, log: ctx.log, output: ctx.memory.searchOutput, delivered },
           { grantId: ctx.caller.grant.id, kind: ctx.caller.grant.kind, channel: ctx.caller.channel },
           request,
         );
-        return detail === "full" ? cappedFull(full, answerChars) : compactResponse(full, answerChars);
+        return rendered === undefined ? cappedAnswer(full, detail, answerChars) : { ...rendered, coverage: full.coverage };
       }),
   );
 }

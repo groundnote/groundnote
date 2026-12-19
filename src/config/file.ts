@@ -247,6 +247,13 @@ const Limits = z
   })
   .strict();
 
+/**
+ * `scopes[].search_order` (docs/search/stages-b-c.md §17): stage c runs, filters and judges in both; only the order
+ * of the heads it keeps differs. An enum, not a boolean, so a later order that mixes both needs no further key.
+ */
+export const SearchOrder = z.enum(["reranker", "pool"]);
+export type SearchOrder = z.infer<typeof SearchOrder>;
+
 export const ConfigFile = z
   .object({
     instance: ScopeName.meta({ description: "Name of this instance; lower-case letters, digits and hyphens." }),
@@ -262,6 +269,10 @@ export const ConfigFile = z
             name: ScopeName.meta({ description: "Name of the scope; `groundnote scope create <name>` creates its file." }),
             providers_allowed: z.array(Provider).meta({ description: "Providers that may process this scope's data, such as `local` for stage b, `typesafe` for stage c and the extraction provider; empty allows none." }),
             reranker: z.boolean().default(false).meta({ description: "`true` lets stage c run in this scope when `search.reranker` is on and `typesafe` is allowed." }),
+            search_order: SearchOrder.default("reranker").meta({
+              description:
+                "Order of the heads stage c keeps in this scope's searches: `reranker` by its score, before the proposals; `pool` in the order of stages a and b. Stage c filters and judges the same in both. Without `reranker: true` it changes nothing.",
+            }),
             accept_mcp_sources: z.boolean().default(false).meta({ description: "`true` lets the MCP tool `source_store` write mail and chat sources into this scope." }),
             connected_externally: z
               .array(z.enum(CHANNELS))

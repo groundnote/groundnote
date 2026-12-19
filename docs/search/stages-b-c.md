@@ -335,6 +335,7 @@ async search(deps, caller, request)
   c = stages.c.start({query, grantId, deadline: now + reranker.timeout_ms, signal})
   per scope (parallel): c-outcome = await c.run({scope, db, candidates: heads[0..50)})
              c ran: keep heads with score ≥ threshold of the use (`threshold`, or `threshold_proactive` for purpose message and the proactive channel), order by score desc (ties rrf, then seq); heads past 50 drop
+             c ran and search_order "pool": the same kept heads in pool order (inPoolOrder, §17.3); coverage reads the score order
              c not ran: min_coverage as today
   top `limit` per scope → interleave → bundles → search_log per scope → abstention
 ```
@@ -350,7 +351,8 @@ async search(deps, caller, request)
   timeout, network or other status. Any missing or out-of-range answer → `failed`.
 - **All scopes or none.** The query says what it is about, whichever scope's heads travel with it, so a
   cross-scope search must not reach TypeSafe because of one allowed scope when it concerns one that is not. A
-  scope with `reranker: false` blocks like one without `typesafe`.
+  scope with `reranker: false` blocks like one without `typesafe`. `search_order` changes none of
+  this: a `"pool"` scope sends, blocks and is judged like a `"reranker"` scope (§17).
 - Before the call: `spentThisMonthUsd(…) ≥ monthly_cap_usd`, for a grant id other than `person:…` and `service:…` (`cappedAsAgent`, also an id without a colon or an empty one) `spentByAgentsThisMonthUsd(…) ≥ monthly_cap_usd_agents` (all agent grants together, D435), or `spentByGrantThisMonthUsd(…) ≥ monthly_cap_usd_per_grant` (only this grant's search), → `budget`, no call. After it:
   `recordUsage` (also for a failed call: `unmetered_calls + 1` when tokens are unknown).
 - **Cross-scope aggregation**: `stages.x.state` = `ran` if the stage
@@ -394,13 +396,14 @@ const Reranker = z.discriminatedUnion("enabled", [
   }).strict(),
 ]);
 // search: { …, semantic: Semantic.prefault({ enabled: false }), reranker: Reranker.prefault({ enabled: false }) }
-// scopes[]: { name, providers_allowed, reranker: z.boolean().default(false) }
+// scopes[]: { name, providers_allowed, reranker: z.boolean().default(false), search_order: z.enum(["reranker", "pool"]).default("reranker") }
 ```
 
 | Owner | Rule |
 |---|---|
 | `search.semantic` | b runs in a scope only with `enabled: true` **and** `local` in its `providers_allowed`. |
 | `search.reranker` + `scopes[].reranker` | c runs in a scope only with `enabled: true`, `scopes[].reranker: true` **and** `typesafe` in `providers_allowed`; default off everywhere. |
+| `scopes[].search_order` | `"reranker"` (default): the heads c keeps by score, before the proposals. `"pool"`: c runs, filters and judges as with `"reranker"`; the kept heads keep the a+b order (§17). Without `reranker: true`, or where c did not run, the order is the pool order anyway: no error, redundant. |
 | `TYPESAFE_API_KEY` (env, never config) | Required (start refused, `reranker-key-missing`) when at least one scope can run c; must differ from every other secret; never logged. |
 | start warnings | `scopes[].reranker: true` without `typesafe` allowed (`reranker-not-allowed`); semantic enabled but package or model missing or the model directory unsafe (`semantic-unavailable`). Neither refuses the start. |
 | `model_dir` | Not inside `scopes/` (start refused, `config-invalid`); files are checked by hash. Outside the data directory it gets the permission check of threat model F2 (`modelDirPermissionProblem`): resolved to its real path, it and every entry below it are owned by this user, not group- or world-writable and no symlinks; every parent is owned by root or this user and not writable by others unless sticky. A problem, or a path the check cannot read (EACCES), is no refusal: the load fails with a `ModelDirReason`, b stays `failed` and the log names the path. |
@@ -601,3 +604,249 @@ and about 1 s at 50 000 rules (table above). In that time the process answers no
 An incremental update of the cached matrix is not built.
 
 **Model comparison** bge-m3 against qwen3-embedding-0.6b: see section 14.8 (both removed since 2026-11-17, D443; the default is granite-embedding-311m-multilingual-r2).
+
+## 17. Order apart from scoring (built 2026-12-18, V-29)
+
+Status: **built** on groundnote#592 (2026-12-18), the run of §17.8 open. Replaces `scopes[].rerank_search` of that PR before it is released.
+
+### 17.1 Context
+
+- Measurement on 78 real cases (hq V-29, case C, 18.12.2026): in scope `privat` rank 1 is wrong in 5/28 positive cases
+  with stages a+b, in 14/28 with stage c (jev-1.14.0) and 12/28 (jev-1.16.0); top 5 stays 26/28. `sylvester-ug` is
+  unchanged (no confirmed rule, c never asks).
+- Cause: c scores only confirmed and superseded heads (`rerankable`, `search.ts:260`); `scopeHeads` (`search.ts:283`)
+  puts them in score order before every proposal, and `mergeHeads(…, true)` (`search.ts:341`) sorts passages among them.
+- `rerank_search: false` (#592) takes c out of the scope's searches altogether. Two effects follow that the operator has
+  not released: `coverageOf` claims at most `partial` (D331: `reached` needs `reranked`, and `cover` gives no verdict),
+  and a proactive search keeps its a+b heads without `threshold_proactive`. Operator, 18.12.2026: first check the
+  technical separation of order, coverage assessment and the existing thresholds.
+
+### 17.2 What stage c does today
+
+Where c `ran` with reason null on a scope:
+
+| # | Effect | Kind | Where | Read by |
+|---|---|---|---|---|
+| 1 | score per sent head (`rank.reranker`) | assessment | `stage-c.ts` `run`, `kept` | `coverageOf` `scores` |
+| 2 | heads below `threshold`, or `threshold_proactive` for purpose message and channel proactive, drop (rules and passages) | filter | `stage-c.ts` `kept` | answer set, proactive empty or not, abstention |
+| 3 | confirmed and superseded heads past `RERANK_CANDIDATES` (50) drop | filter | `scopeHeads` (neither reranked nor proposal) | answer set |
+| 4 | the threshold replaces `min_coverage` for scored heads (§14.3) | filter | `scopeHeads` | answer set; nothing at `min_coverage` 0, the default |
+| 5 | kept heads by score, descending | order | `kept`, `scopeHeads` | display |
+| 6 | scored heads before proposals and before unscored passages | order | `scopeHeads`, `mergeHeads(…, true)` | display |
+| 7 | Q10: nothing kept and purpose message → the best a+b head stays, `weak`, first | filter and order | `search.ts:754`, `scopeHeads` | display, coverage `partial` |
+| 8 | abstention `below-reranker-threshold` | assessment | `belowThreshold`, `search.ts:854` | `abstained` |
+| 9 | `reranked: true` in the coverage facts | assessment | `search.ts:860` | `coverageOf` |
+| 10 | coverage verdict over the first 10 kept heads **by score** (`c.candidates.slice(0, 10)`) | assessment | `search.ts:785`, `cover` | ceiling of `coverageOf` |
+| 11 | stage state `ran`, `search_log.stages` | assessment | `cStates` | `stages`, log |
+
+Everything that coverage, abstention and the proactive decision read comes from the stage-c outcome or from the set of
+heads, with one exception: `coverageOf` takes `scores` from the **shown** bundles after `limit` (`search.ts:857`). A
+different order moves other heads inside `limit`, so a naive reorder changes `coverage` (a proposal first at `limit` 1
+hides the head that reached `relevance_conversation`).
+
+### 17.3 Decision (proposed): same heads, pool order
+
+For a scope with `search_order: "pool"` stage c runs exactly as today: same request, same filters (2, 3, 4, 7), same
+assessment (1, 8–11). Only the order of that scope's heads changes (5, 6 go): they keep the order stages a and b gave
+them, rules by their position in `result.candidates`, passages by their position in the passage pool, the two
+interleaved by position as in an answer without c (`mergeHeads(…, false)`). The weak head of Q10 keeps its flag at its
+pool position.
+
+~~`coverageOf` reads `scores` from a reference list in c's order.~~ Replaced by §17.10 (operator, 18.12.2026):
+coverage and the JEV verdict read the bundles the agent receives, in every order.
+
+Consequences:
+
+- **Coverage** comes from the delivered bundles (§17.10), so at a small `limit` a `"pool"` answer that delivers a
+  proposal first claims less than c's order would: deliberately, it says what the agent gets.
+- **Proactive** decision equals today's: the set before `limit` is today's set, so an empty answer stays empty and
+  `threshold_proactive` holds. Abstention, its reason and `best_coverage` stay as well, except where every shown head of
+  a `"pool"` scope up to `limit` is erased between the stages (TR2, T10 in §17.7): that answer is empty and abstains.
+- **Rank 1 is not certainly the measured a+b rank 1.** It differs where the a+b first head is a confirmed or superseded
+  head that c drops (2 or 3), or, with `min_coverage` above 0, where a scored head below it stays (4). `privat` holds 34
+  confirmed of 877 rules, so the filter touches few heads; whether one of the 23 right rank-1 heads is among them only the
+  run of §17.8 shows.
+- Inside `limit` an answer may now hold proposals in front of scored heads: that is the intent of the separation.
+- **Data flow and cost as today:** a `privat` search still sends the query and up to 50 rule statements and its passage
+  texts to TypeSafe AI in the USA, plus the verdict call over at most 10 delivered statements (§17.10), booked on the same caps. This is the
+  existing release of `privat` for stage c (`reranker: true`, `typesafe` allowed); nothing new leaves, nothing less.
+- Scopes without the key (default `"reranker"`) run today's code path unchanged.
+- The two effects of #592 that blocked the rollout (hq `rollout-0.5.4.md`, „Sperre“) disappear; that note and the
+  template of hq#2081 change with the key (§17.5).
+
+### 17.4 Alternatives
+
+| Option | Why not |
+|---|---|
+| #592: `rerank_search: false`, c off for the scope's searches | coverage at most `partial`, proactive without `threshold_proactive`; not released by the operator. |
+| B: pool order without the filter, c only scores and judges | rank 1 is exactly the measured a+b, but proactive searches show confirmed heads JEV put below `threshold_proactive`, and `below-reranker-threshold` never comes. |
+| B′: filter only for purpose message and proactive | proactive stays, but conversation answers show heads c drops today and their abstention changes; a mixed rule with no measurement behind it. |
+| C: c orders inside the a+b order (scored heads keep the a+b slots of scored heads, or the score joins the RRF) | the optimization the measurement names; a ranking change that needs its own run and a threshold chosen on the optimization half. A later step, not this separation. |
+| D: a per-scope threshold | changes the set, not the order; leaves the cause. |
+
+### 17.5 Configuration contract
+
+```ts
+// scopes[]: { name, providers_allowed, reranker: z.boolean().default(false),
+//             search_order: z.enum(["reranker", "pool"]).default("reranker"),
+//             accept_mcp_sources, connected_externally }   // entry stays .strict()
+```
+
+| Owner | Rule |
+|---|---|
+| `scopes[].search_order` (operator, `groundnote.json`; single writer; read by `RerankStage` through its scope list, applied by `search()`) | `"reranker"` (default): as today. `"pool"`: c runs, filters and judges as today; the scope's heads keep the a+b order. Without `reranker: true`, or where c did not `run`, the order is the pool order anyway: no error, redundant. |
+
+- **Replaces `rerank_search`.** The key never shipped (`CHANGELOG.md` `[Unreleased]`; 0.5.3 has none), so no released
+  configuration breaks. Breaking for the unreleased hq#2081 template (`rerank_search: false`): it changes to
+  `search_order: "pool"` together with this key. An image with `search_order` refuses `rerank_search` (strict) and does
+  not start; g8's template fallback (exit 7) would catch it, but the rollout would fail.
+- **Why not keep `rerank_search`:** in the new mode c still runs in the search, filters and judges, so „rerank search:
+  false“ would be half true, and a boolean cannot take option C later without another key. Why not `stage_c_order`: it
+  names the stage instead of what it governs; `search_order` uses the existing term „pool order“ (§7.6a).
+- **Old images** (0.5.2, 0.5.3) refuse the key: roll out the image before the configuration, as for #592.
+- `jev_uses` keeps needing `reranker: true` (`memory-jev-needs-reranker`, `src/config/memory/index.ts:201`), independent
+  of `search_order`. No new stage reason: c is `ran` as today; the answer gains no field.
+
+### 17.6 Where the cut sits
+
+| File, function | Change |
+|---|---|
+| `src/config/file.ts`, scope entry | `rerank_search` → `search_order` (enum above) |
+| `src/search/rerank/stage-c.ts` | `RerankScope.search_order?`; `orderOf(scope)`, absent = `"reranker"`. `readiness`, `run`, `cover`, `ask` as on `main`: the search switch of #592 is gone. |
+| `src/search/search.ts`, `RerankSearchStage` | `orderOf?(scope)` |
+| `src/search/search.ts`, `runStageC` | as on `main` |
+| `src/search/search.ts`, assembly (`perScope`, ~750) | per scope `heads = mergeHeads(scopeHeads(…), passageHeads(…), reranked !== null)` as today; `inPoolOrder(heads, …)` when `orderOf(scope) === "pool"` and c ran; then per-scope `limit` and `interleave`; `coverageOf.scores` from the delivered bundles (§17.10) |
+| new pure `inPoolOrder(heads, candidates, pool)` in `search.ts` | rules by index in `candidates`, passages by index in `pool.heads`, interleaved by position; same heads in, same heads out |
+| docs | §7, §8, §9 of this file (drop `search disabled for this scope`), `docs/configuration.md`, `docs/guide/configuration-reference.md`, `CHANGELOG.md` |
+
+Alternative wiring: the order per scope in `SearchSettings` instead of the stage port. Cleaner ownership (ordering is the
+search's job), but a new per-scope settings path; the stage port already carries the scope list. Proposed: the port.
+
+### 17.7 Tests, red before green
+
+Written against the head of #592 first (red there: unknown key, or c off), then green after the cut. Fixture: a+b order
+`P1` (proposal), `C1`, `C2`, `C3` (confirmed), c scores `C1` 0.2, `C2` 0.6, `C3` 0.9, `threshold` 0.3,
+`threshold_proactive` 0.5; today's answer `C3, C2, P1`, pool order `P1, C2, C3`.
+
+| # | Proves | Where |
+|---|---|---|
+| T1 | `"pool"` answers `P1, C2, C3` with the same `rank.reranker` per head as `"reranker"` | `test/search/rerank/stage-c.test.ts`, replaces #592's block at `:552`–`:598` |
+| T2 | replaced by T2′ of §17.10: coverage from the delivered bundles, not equal across the orders | same |
+| T3 | proactive: all below `threshold_proactive` → empty, `below-reranker-threshold` in both; one above → the same non-empty set | same |
+| T4 | Q10: purpose message, nothing kept → same heads, `weak`, `partial` in both | same |
+| T5 | without the key and with `"reranker"`: answer, `abstained`, `stages` and the `search_log` row equal to `main`; the existing suites green unchanged | `stage-c.test.ts`; the suites `search.test.ts`, `stages-bc.test.ts` unchanged |
+| T6 | a search over a `"pool"` and a `"reranker"` scope: c runs for both in one pass, one request per scope (§7), each scope in its own order, interleaved by position; coverage from the delivered bundles at `limit` 1 and 2 (T2x of §17.10) | `stage-c.test.ts` |
+| T7 | passages in a `"pool"` scope: the heads of today, interleaved by position as without c | `test/search/passage-answer.test.ts` |
+| T8 | config: default `"reranker"`, refuses another value and `rerank_search`, accepts `jev_uses` with `reranker: true` and `"pool"` | `test/config/file.test.ts` |
+| T9 | a `"pool"` scope sends the same JEV request body as a `"reranker"` scope (recording fake client); its verdict call holds the delivered scored heads in delivered order (TV1 of §17.10) | `stage-c.test.ts` |
+| T10 | a head erased between the stages: a `"pool"` answer emptied by it claims `none` (TR2); with heads left, coverage and abstention equal in both orders; an erased scored head adds no score (S3) | `stage-c.test.ts` |
+
+### 17.8 Proof on the real cases (`eval:nutzen`)
+
+- Until the inventory list of hq#2080 and the stage-c runner (`--stages abc`, branch `feat/eval-nutzen-stage-c`; this
+  branch knows only `a|ab`, `eval/nutzen/run.ts:37`) are merged: tests only (§17.7), `pnpm lint`, `typecheck`, `test`.
+- Then the same frozen copies and the same 78 cases, jev-1.14.0, two passes, the cost cap of 0.20 USD per run. Each pass
+  runs both orders from **one** set of JEV answers (a replay cache in the runner, keyed by request body), so the passes
+  differ only in order; JEV's own variance (4/72 and 3/72 ranks in `privat`) would otherwise blur the comparison.
+- Numbers per scope: rank 1 wrong per positive case, top 5, mail cases with a wrong rank-1 head, negative cases with a
+  head; per case model-free: `coverage` and proactive empty or not equal between the orders (expected: all 78), and the
+  count of cases whose a+b rank-1 head c dropped. That count answers whether the filter costs any of the 23 right ranks.
+- Acceptance (to be confirmed by the operator, §17.9): `privat` rank 1 wrong at most 5/28, top 5 26/28, coverage and
+  proactive decision equal in every case; `sylvester-ug` unchanged.
+
+### 17.9 Open question for the operator
+
+1. If the run shows that c's filter drops right a+b rank-1 heads (rank 1 worse than 5/28 in `privat`): accept that
+   gap and keep the proactive behaviour of today (§17.3), or show every a+b head (option B), which changes the proactive
+   decision and abstention? Proposed: decide on the numbers; until then §17.3, because it changes nothing but order.
+
+### 17.10 Coverage from what is delivered (built 2026-12-18, operator decision option A, hq#2090)
+
+Operator, 18.12.2026: coverage is assessed on the information actually delivered to the agent, for every hit limit and
+for searches over several scopes; this includes R2 and the separate JEV verdict. An unconfirmed proposal may still be
+shown and used as such, with its status clearly visible. This replaces the reference list of §17.3.
+
+**Findings on head 4d566109:**
+
+| # | Where | What reaches coverage without reaching the agent |
+|---|---|---|
+| F1 | `search.ts:785`–`:790`, `:805`, `:876` | in a `"pool"` scope `scores` come from the reference list in c's order, not from the bundles; at `limit` 1 a proposal is delivered and `covered` comes from a head the agent never gets |
+| F2 | `search.ts:794`–`:798` | the verdict judges `c.candidates.slice(0, COVERAGE_CANDIDATES)`: up to 10 kept rule heads by score, however few of them `limit` (default 10, minimum 1, `schemas.ts:26`), the per-scope cut, `interleave` across scopes, the pool order or passages in front let through |
+| F3 | `search.ts:800` against `:803` | the verdict runs during the check wait, before `chosen = picked.filter(stands)`: a head erased meanwhile was judged and is not delivered |
+| F4 | `compact.ts:143`, `:191`; `mcp/tools/search-rules.ts:50` | the MCP cap (`SEARCH_COMPACT_MAX_CHARS`) drops bundles from the end and passes `full.coverage` on unchanged; in pool order the dropped end can hold the only head at the threshold, and with `detail: "full"` a first bundle alone over the cap leaves none (`compact.ts:188`) while coverage still says `covered` |
+
+The verdict sees no proposal and no passage (`stage-c.ts:292`, rule heads only): it is blind to part of what is
+delivered, not fed by what is not, and it only lowers.
+
+**Decision (built):**
+
+1. **Scores, for every order.** `coverageOf.scores` = `rank.reranker` of the delivered bundles, after `limit`,
+   `interleave`, `stands` and the delivery cut (4). In c's order this is today's code (`bundles.map(…)`); in `"pool"` the
+   reference list goes (`reference`, `referenced`, `referenceScores`), and with it R4 (the same `stands` moment for the
+   reference) and the guard of R2 (`bundles.length === 0 ? []`): an empty answer has no scores, and `coverageOf` answers
+   `none` by its first line. R2's test stays as a regression test. `inPoolOrder` stays.
+2. **Verdict over delivered heads.** Candidates per scope: the scored rule heads of `picked` in delivered order, at most
+   `COVERAGE_CANDIDATES`; no call when a scope delivers none. Same question and request form to TypeSafe
+   (`coverageAsk(query, statements)`), only the list differs; the statements are a subset of what stage c of the same
+   search already sent, so nothing new leaves. Still in parallel with `runCheck` (latency as today). After the bundles
+   and the cut: if a judged head is not delivered (F3, F4), the verdict is capped (S4, R7, 19.12.2026): it judged more
+   than the agent gets, and fewer heads never answer more, so it still lowers, but allows at most the lower of its own
+   ceiling and `partial` (0.1 → `none`, 0.3 and 0.9 → `partial`), with the log line `coverage-verdict-capped` without
+   content. A failed call stays not given, as in D332. Several scopes: the verdict that allows the most, as today. Cost: never more calls than
+   today, fewer statements when `limit` or the cut keeps fewer heads, no call where no scored rule head is delivered.
+   Passages stay out of the verdict: J1's bounds (`COVERAGE_NONE_BELOW`, `COVERAGE_PARTIAL_BELOW`) were measured on rule
+   statements, and adding passages is a re-measure.
+3. **Status.** Unchanged and sufficient: every rule head carries `status` in the full form (`schemas.ts:128`) and the
+   compact one (`schemas.ts:310`); the line opens with „Unconfirmed“ and says „proposed … ago, not confirmed“
+   (`line.ts:43`–`:51`, `:69`–`:70`). A proposal never has `rank.reranker`, so alone it claims at most `partial` (D331).
+   In pool order a proposal can be rank 1; the test pins its status there.
+4. **Delivery cut in `search()`.** New optional port `SearchDeps.delivered?: (bundles: readonly Bundle[]) => number`
+   (bundles the caller delivers; absent = all, as for HTTP). The MCP tool passes the count `compactResponse` or
+   `cappedFull` would keep for `answerChars`, and passes the same count to the renderer, so coverage and verdict are
+   assessed on the bundles the agent receives. `SearchResponse` keeps its schema; no wire change.
+   Built with the port taking the whole provisional answer (`(answer: SearchResponse) => number`) instead of the
+   bundles alone: the size cap measures the whole answer (stages, query, `live`), so the bundles alone cannot give the
+   count. The provisional answer carries `coverage: "partial"`, the longest word, so the final answer never fits fewer
+   bundles than counted; the tool counts and renders with one function, `cappedAnswer` in `compact.ts`.
+   Deliberate exception to „stricter than `main`“ (R12): where only passages are delivered, as in c's order at `limit` 1
+   with a passage at 0.9 before a rule at 0.7, no scored rule head is delivered, so there is no verdict call, and
+   coverage comes from the passage's score alone (`covered`), even where a verdict over the rule would have said 0.1.
+   The agent receives the passage, and the verdict never judges passages (point 2).
+
+**Consequences for scopes in c's order** (deliberate, „grundsätzlich“; not byte-equal in every case):
+
+- Equal to `main` when one scope is searched, `limit` ≥ 10, no passage stands among the first ten heads and the MCP cap
+  drops nothing: then the delivered scored rule heads are c's first ten.
+- Different, on purpose: the verdict judges fewer heads when `limit` < 10, passages take places, several scopes share
+  `limit` or a head is erased during the wait; MCP answers whose cap drops bundles assess the kept ones only.
+- Proactive decision and abstention stay as in §17.3: they depend on the set, not on coverage; no consumer decides on
+  `coverage` (only `approval/knowledge/parts.ts:186` shows it).
+
+**Tests (red on 4d566109, then green; all in `test/search/rerank/stage-c.test.ts`):**
+
+| # | Proves |
+|---|---|
+| T2′ | fixture §17.7, `"pool"`: `limit` 1 delivers `P1` → `partial`; `limit` 3 (`P1, C2, C3`) → `covered`; proactive `limit` 2 (`P1, C2` at 0.6) → `covered`; c's order `limit` 1 (`C3`) → `covered` as today |
+| T2x | scope A `"pool"` (`P1` first), scope B c's order (`C` 0.9 first): `limit` 1 delivers `A.P1` → `partial`; `limit` 2 → `covered` |
+| TR2 | a `"pool"` answer emptied by erasure → `none` without the guard (R2 test kept) |
+| TV1 | recording asker: c's order, 5 kept, `limit` 2 → the verdict request holds 2 statements; `"pool"`, `limit` 3 → `C2, C3` in delivered order, never `P1` |
+| TV2 | `"pool"`, `limit` 1 (`P1` only) → no verdict call, no usage booked |
+| TV3 | a judged head erased during the check wait → verdict not given, coverage from scores alone, log line without content |
+| TV4 | two scopes: one verdict per scope over its delivered heads, the best counts |
+| TM1 | MCP compact cap dropping the only head at the threshold → coverage from the kept bundles; a dropped judged head → verdict not given; first bundle alone over the cap → the answer of question 2 in §17.11 |
+| TS1 | `"pool"` with a proposal at rank 1: full and compact head `status: "proposed"`, line starts with „Unconfirmed“ |
+| T5′ | c's order, one scope, `limit` 10, no passages, no cap: answer and `search_log` row equal to `main` |
+
+**Files:** `src/search/search.ts` (assembly, `kept`, verdict check after the cut, port), `src/search/compact.ts`
+(count function shared by the port and the renderer), `src/mcp/tools/search-rules.ts` (passes the port),
+`src/knowledge/coverage.ts` (comment of `CoverageFacts.scores`: delivered bundles), tests above; docs §17.3, §17.7,
+`docs/memory/output.md` D331 and D332 (verdict over delivered heads), `CHANGELOG.md`. `stage-c.ts` unchanged.
+
+### 17.11 Questions for the operator (addendum)
+
+2. An MCP answer with `detail: "full"` whose first bundle alone exceeds the cap delivers no head, only `truncated.omitted` and the hint to
+   `read_rule`. Assessed on that, coverage is `none`, and agents are told to say that nothing is on record, which is
+   false. Proposed: `partial` there, as the delivered truncation note says something is on record (precedent:
+   `knowledge/read.ts:98` lowers a truncated page to `partial`).
+   **Decided (operator, 18.12.2026): `partial`** when the MCP cap already cuts the first bundle, after the precedent of
+   `knowledge/read.ts:98`. Built in `search()`: no bundle delivered while the answer holds one → `partial`.

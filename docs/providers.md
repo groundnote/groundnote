@@ -180,7 +180,7 @@ Both stages are off unless you switch them on in `groundnote.json`. Shown with e
 | Key | Rule |
 |---|---|
 | `search.semantic` | b runs in a scope only with `enabled: true` **and** `local` in its `providers_allowed`. |
-| `search.reranker` + `scopes[].reranker` | c runs in a scope only with `enabled: true`, `scopes[].reranker: true` **and** `typesafe` in its `providers_allowed`; otherwise `stages.c` is `off` (`disabled in config`, `disabled for this scope`) or `not-allowed`. |
+| `search.reranker` + `scopes[].reranker` | c runs in a scope only with `enabled: true`, `scopes[].reranker: true` **and** `typesafe` in its `providers_allowed`; otherwise `stages.c` is `off` (`disabled in config`, `disabled for this scope`) or `not-allowed`. `scopes[].search_order: "pool"` changes only the order of the heads c keeps, not what is sent. |
 | `TYPESAFE_API_KEY` | Environment only, never the config file. Required when at least one scope can run c (the start is refused with `reranker-key-missing`); must differ from every other secret; never logged. |
 | `threshold`, `threshold_proactive` | Where c ran in a scope, it replaces `search.min_coverage` there. An empty result then says `abstained.reason: "below-reranker-threshold"`. `threshold_proactive` applies to a request with `purpose: "message"`, which the prompts `prepare_reply` and `file_incoming_mail` ask for, and to the `proactive` channel; `threshold` to everything else. |
 | `monthly_cap_usd` | Counted per calendar month in the instance `zone`; once reached, `stages.c` is `budget` until the month ends. |

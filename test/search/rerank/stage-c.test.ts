@@ -5,9 +5,10 @@ import type { GrantKind } from "../../../src/db/ops-store.js";
 import { jsonLogger } from "../../../src/log.js";
 import { RELATION_GRANT, SUPPORT_GRANT } from "../../../src/memory/runtime.js";
 import { recordUsage } from "../../../src/search/rerank/budget.js";
+import { compactResponse } from "../../../src/search/compact.js";
 import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
 import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
-import type { SearchRunSettings, SearchStages } from "../../../src/search/search.js";
+import type { SearchOutput, SearchRunSettings, SearchStages } from "../../../src/search/search.js";
 import { NOW, type Stores } from "../../support/db.js";
 import { addRule, run, searchScopes, SETTINGS } from "../support.js";
 import { API_KEY, answerWith, FakeJev, type Reply } from "./fake-jev.js";
@@ -509,6 +510,346 @@ describe("the agents' cap (D435)", () => {
     expect(await c.ask("acme", "agent:1", question)).toMatchObject({ state: "stopped", outcome: { state: "budget", reason: expect.stringContaining("for agent grants") as unknown } });
     expect(asked).toEqual([]);
     expect(jev.calls).toHaveLength(0);
+  });
+});
+
+describe("order apart from scoring (search_order, stages-b-c.md §17)", () => {
+  // §17.7: a+b order P1 (proposal), C1, C2, C3; c scores C1 0.2, C2 0.6, C3 0.9 at threshold 0.3 and
+  // threshold_proactive 0.5. Stage c answers C3, C2, P1; the pool order of the same heads is P1, C2, C3.
+  const STATEMENTS = {
+    P1: "Hooks hooks hooks for the hall.",
+    C1: "Hooks are counted in the hall in March.",
+    C2: "Hooks for the hall are ordered in spring.",
+    C3: "Black hooks are out of stock until May, the supplier said on the phone last week.",
+  } as const;
+  type Name = keyof typeof STATEMENTS;
+  const SCORE: Record<string, number> = { [STATEMENTS.C1]: 0.2, [STATEMENTS.C2]: 0.6, [STATEMENTS.C3]: 0.9 };
+  const BY_SCORE = answerWith((rule) => SCORE[rule] ?? 0);
+  const LIMITS: RerankerConfig = { ...ON, threshold: 0.3, threshold_proactive: 0.5 };
+  const PROACTIVE = { caller: { grantId: "service:1", kind: "service", channel: "proactive" } } as const;
+  const VERDICT = { kind: "json", body: { answers: { "0": { noul: 0.9 } }, usage: { input_tokens: 10, output_tokens: 1 } } } as const;
+  type Order = "reranker" | "pool";
+
+  function scopesIn(acme?: Order, beta?: Order): RerankScope[] {
+    const entry = (name: string, order: Order | undefined): RerankScope => ({ name, reranker: true, providers_allowed: ["typesafe"], ...(order === undefined ? {} : { search_order: order }) });
+    return [entry("acme", acme), entry("beta", beta)];
+  }
+
+  /** The four heads in both scopes; `named` maps `<scope>:rule/<id>` to its name. */
+  function fixture(): World & { named: Map<string, Name> } {
+    const { stores, acme, beta } = searchScopes();
+    const named = new Map<string, Name>();
+    for (const [scope, db] of [["acme", acme], ["beta", beta]] as const) {
+      for (const name of ["P1", "C1", "C2", "C3"] as const) {
+        const id = addRule(db, { scope, status: name === "P1" ? "proposed" : "confirmed", statement: STATEMENTS[name], keywords: ["haken"], saidAt: `2026-03-${String(20 - Number(name.slice(1)))}T09:00:00Z` });
+        named.set(`${scope}:rule/${id}`, name);
+      }
+    }
+    return { stores, ids: [], lines: [], named };
+  }
+
+  function staged(w: World, jev: FakeJev, scopes: RerankScope[], verdict?: number | null): SearchStages {
+    const stages = stagesWith(w, jev, LIMITS, scopes);
+    if (verdict !== undefined && stages.c instanceof RerankStage) stages.c.cover = () => Promise.resolve(verdict);
+    return stages;
+  }
+
+  const names = (w: { named: Map<string, Name> }, r: Awaited<ReturnType<typeof run>>): (Name | undefined)[] => r.bundles.map((b) => w.named.get(`${b.head.scope}:${b.head.ref.split("@")[0] ?? ""}`));
+  const ranks = (w: { named: Map<string, Name> }, r: Awaited<ReturnType<typeof run>>): Record<string, number | null> =>
+    Object.fromEntries(r.bundles.map((b, i): [string, number | null] => [String(names(w, r)[i]), b.head.rank.reranker]));
+
+  it("T1: pool shows the heads stage c keeps in a+b order, with the same rank.reranker per head", async () => {
+    const w = fixture();
+    const plain = await run(w.stores, BODY, NOW, SETTINGS);
+    const reranker = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker")));
+    const pool = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("pool")));
+    expect(names(w, plain)).toEqual(["P1", "C1", "C2", "C3"]);
+    expect(names(w, reranker)).toEqual(["C3", "C2", "P1"]);
+    expect(names(w, pool)).toEqual(["P1", "C2", "C3"]);
+    expect(ranks(w, pool)).toEqual(ranks(w, reranker));
+    expect(ranks(w, pool)).toEqual({ P1: null, C2: 0.6, C3: 0.9 });
+    expect(pool.stages.c).toMatchObject({ state: "ran", reason: null });
+  });
+
+  it("T2′: coverage comes from the delivered bundles in every order (§17.10)", async () => {
+    const coverage = async (order: Order, limit: number, extra = {}) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, limit }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn(order), null), extra);
+      return [names(w, r), r.coverage];
+    };
+    expect(await coverage("pool", 1)).toEqual([["P1"], "partial"]);
+    expect(await coverage("pool", 3)).toEqual([["P1", "C2", "C3"], "covered"]);
+    expect(await coverage("pool", 2, PROACTIVE)).toEqual([["P1", "C2"], "covered"]);
+    expect(await coverage("reranker", 1)).toEqual([["C3"], "covered"]);
+  });
+
+  it("T3: a proactive search holds threshold_proactive in both orders", async () => {
+    const w = fixture();
+    const decided = { ...BODY, include_proposals: false };
+    const low = answerWith(() => 0.4);
+    for (const order of ["reranker", "pool"] as const) {
+      const empty = await run(w.stores, decided, NOW, SETTINGS, staged(w, new FakeJev([low]), scopesIn(order)), PROACTIVE);
+      expect(empty.bundles).toEqual([]);
+      expect(empty.abstained).toMatchObject({ reason: "below-reranker-threshold" });
+    }
+    const reranker = await run(w.stores, decided, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker")), PROACTIVE);
+    const pool = await run(w.stores, decided, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("pool")), PROACTIVE);
+    expect(names(w, reranker)).toEqual(["C3", "C2"]);
+    expect(names(w, pool)).toEqual(["C2", "C3"]);
+    expect(pool.coverage).toBe(reranker.coverage);
+  });
+
+  it("T4: Q10 keeps the same weak head in both orders, at its pool position under pool, and claims partial", async () => {
+    const w = fixture();
+    const message = { ...BODY, purpose: "message" };
+    const low = answerWith(() => 0.1);
+    const reranker = await run(w.stores, message, NOW, SETTINGS, staged(w, new FakeJev([low]), scopesIn("reranker")));
+    const pool = await run(w.stores, message, NOW, SETTINGS, staged(w, new FakeJev([low]), scopesIn("pool")));
+    const weak = (r: Awaited<ReturnType<typeof run>>) => r.bundles.map((b, i) => [names(w, r)[i], b.head.kind === "passage" ? undefined : ruleHead(b).weak]);
+    expect(weak(reranker)).toEqual([
+      ["C1", true],
+      ["P1", undefined],
+    ]);
+    expect(weak(pool)).toEqual([
+      ["P1", undefined],
+      ["C1", true],
+    ]);
+    expect([reranker.coverage, pool.coverage]).toEqual(["partial", "partial"]);
+  });
+
+  it("T5: without the key and with reranker the answer, the stages and the search_log rows are the same", async () => {
+    const w = fixture();
+    const without = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn()));
+    const named = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker")));
+    expect(stable(named)).toEqual(stable(without));
+    expect([named.coverage, named.stages.c.state, named.stages.c.reason]).toEqual([without.coverage, without.stages.c.state, without.stages.c.reason]);
+    const rows = (w.stores.scopes.open("acme").prepare("SELECT refs, stages FROM search_log ORDER BY rowid").all() as { refs: string; stages: string }[]).map((row) => {
+      const stages = JSON.parse(row.stages) as Record<string, { state: string; reason: string | null }>;
+      return [row.refs, Object.fromEntries(Object.entries(stages).map(([k, v]) => [k, typeof v === "object" ? [v.state, v.reason] : v]))];
+    });
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toEqual(rows[0]);
+  });
+
+  it("T6: a search over a pool and a reranker scope runs c for both, each in its own order, interleaved by position", async () => {
+    const w = fixture();
+    const scopes = scopesIn("pool", "reranker");
+    const acme = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopes));
+    const beta = await run(w.stores, { ...BODY, scopes: ["beta"] }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopes));
+    const jev = new FakeJev([BY_SCORE, BY_SCORE]);
+    const both = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true }, NOW, SETTINGS, staged(w, jev, scopes));
+    expect(jev.calls).toHaveLength(2);
+    expect(both.stages.c).toMatchObject({ state: "ran", reason: null });
+    expect(names(w, acme)).toEqual(["P1", "C2", "C3"]);
+    expect(names(w, beta)).toEqual(["C3", "C2", "P1"]);
+    const scoped = (r: Awaited<ReturnType<typeof run>>) => r.bundles.map((b, i) => `${b.head.scope}:${String(names(w, r)[i])}`);
+    expect(scoped(both)).toEqual(["acme:P1", "beta:C3", "acme:C2", "beta:C2", "acme:C3", "beta:P1"]);
+  });
+
+  it("T9: a pool scope sends the same JEV request and the same verdict call as a reranker scope", async () => {
+    const bodies = async (order: Order): Promise<string[]> => {
+      const w = fixture();
+      const jev = new FakeJev([BY_SCORE, VERDICT]);
+      const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+      const c = new RerankStage({ reranker: LIMITS, scopes: scopesIn(order), client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) });
+      const r = await run(w.stores, BODY, NOW, SETTINGS, { b: null, c });
+      expect(r.coverage).toBe("covered");
+      return jev.calls.map((call) => call.body);
+    };
+    const reranker = await bodies("reranker");
+    const pool = await bodies("pool");
+    expect([reranker.length, pool.length]).toEqual([2, 2]);
+    expect(pool[0]).toEqual(reranker[0]);
+  });
+
+  /** `rule/<id>` of a fixture head in a scope. */
+  function refOf(w: { named: Map<string, Name> }, scope: string, name: Name): string {
+    const key = [...w.named.entries()].find(([k, v]) => v === name && k.startsWith(`${scope}:`))?.[0];
+    if (key === undefined) throw new Error(`no ${name} in ${scope}`);
+    return key.slice(scope.length + 1);
+  }
+
+  /** Stage c's answer, after the head was erased while the call was on its way (a redaction between the stages). */
+  function erasing(w: World & { named: Map<string, Name> }, name: Name, score = BY_SCORE): (body: string) => Reply {
+    return (body) => {
+      tombstone(w.stores.scopes.open("acme"), refOf(w, "acme", name));
+      return score(body);
+    };
+  }
+
+  it("R2: a pool head erased while c answers leaves an empty answer, and an empty answer claims none", async () => {
+    const answer = async (order: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, limit: 1 }, NOW, SETTINGS, staged(w, new FakeJev([erasing(w, "P1")]), scopesIn(order), null));
+      return { names: names(w, r), coverage: r.coverage, abstained: r.abstained };
+    };
+    expect(await answer("reranker")).toMatchObject({ names: ["C3"], coverage: "covered", abstained: null });
+    const pool = await answer("pool");
+    expect(pool.names).toEqual([]);
+    expect(pool.coverage).toBe("none");
+    expect(pool.abstained).not.toBeNull();
+  });
+
+  it("R2: a scored head erased while c answers drops from both orders alike (limit 3)", async () => {
+    const answer = async (order: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([erasing(w, "C3")]), scopesIn(order), null));
+      return { names: names(w, r), coverage: r.coverage, abstained: r.abstained };
+    };
+    const reranker = await answer("reranker");
+    const pool = await answer("pool");
+    expect(reranker.names).toEqual(["C2", "P1"]);
+    expect(pool.names).toEqual(["P1", "C2"]);
+    expect([pool.coverage, pool.abstained]).toEqual([reranker.coverage, reranker.abstained]);
+  });
+
+  it("T2x: over a pool and a reranker scope, coverage reads the bundles the interleave delivers", async () => {
+    const answer = async (limit: number) => {
+      const w = fixture();
+      const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true, limit }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE, BY_SCORE]), scopesIn("pool", "reranker"), null));
+      return [r.bundles.map((b, i) => `${b.head.scope}:${String(names(w, r)[i])}`), r.coverage];
+    };
+    expect(await answer(1)).toEqual([["acme:P1"], "partial"]);
+    expect(await answer(2)).toEqual([["acme:P1", "beta:C3"], "covered"]);
+  });
+
+  it("S3: a head erased before c answers is missing from the bundles and from the coverage scores in both orders", async () => {
+    // only C3 reaches this relevance threshold, so a coverage that still read its score would say covered
+    const output: SearchOutput = { thresholds: { relevance_conversation: 0.7, relevance_proactive: 0.9 }, notConnected: () => [], live: () => Promise.resolve([]) };
+    const answer = async (order: Order) => {
+      const w = fixture();
+      const r = await run(w.stores, BODY, NOW, SETTINGS, staged(w, new FakeJev([erasing(w, "C3")]), scopesIn(order), null), { output });
+      return { names: names(w, r), coverage: r.coverage };
+    };
+    const reranker = await answer("reranker");
+    const pool = await answer("pool");
+    expect(pool.names).not.toContain("C3");
+    expect(pool.coverage).toBe("partial");
+    expect(pool.coverage).toBe(reranker.coverage);
+  });
+
+  /** Stage c with a recording client that also gives the verdict: `verdicts` in call order, the rerank by `score`. */
+  function judging(w: World, scopes: RerankScope[], verdicts: number[], score = BY_SCORE): { stages: SearchStages; jev: FakeJev } {
+    let given = 0;
+    const reply = (body: string): Reply => {
+      if ((JSON.parse(body) as { state: { rules?: string } }).state.rules === undefined) return score(body);
+      const noul = verdicts[given] ?? 0;
+      given += 1;
+      return { kind: "json", body: { answers: { "0": { noul } }, usage: { input_tokens: 10, output_tokens: 1 } } };
+    };
+    const jev = new FakeJev(Array.from({ length: 8 }, () => reply));
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    return { jev, stages: { b: null, c: new RerankStage({ reranker: LIMITS, scopes, client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined) }) } };
+  }
+
+  /** The statements of a verdict request in their order, by fixture name. */
+  function judged(body: string | undefined): Name[] {
+    const rules = (JSON.parse(body ?? "{}") as { state?: { rules?: string } }).state?.rules ?? "";
+    return rules.split("\n").map((line) => (Object.entries(STATEMENTS).find(([, s]) => line.endsWith(s))?.[0] ?? "?") as Name);
+  }
+
+  const verdictCalls = (jev: FakeJev) => jev.calls.filter((call) => (JSON.parse(call.body) as { state: { rules?: string } }).state.rules !== undefined);
+
+  it("TV1: the verdict judges the delivered scored heads in delivered order, never a proposal", async () => {
+    const w = fixture();
+    const all = answerWith(() => 0.7);
+    const reranker = judging(w, scopesIn("reranker"), [0.9], all);
+    await run(w.stores, { ...BODY, limit: 2 }, NOW, SETTINGS, reranker.stages);
+    expect(judged(verdictCalls(reranker.jev)[0]?.body)).toHaveLength(2);
+    const pool = judging(w, scopesIn("pool"), [0.9]);
+    await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, pool.stages);
+    expect(judged(verdictCalls(pool.jev)[0]?.body)).toEqual(["C2", "C3"]);
+  });
+
+  it("TV2: without a delivered scored head there is no verdict call and no usage for one", async () => {
+    const w = fixture();
+    const { jev, stages } = judging(w, scopesIn("pool"), [0.9]);
+    const r = await run(w.stores, { ...BODY, limit: 1 }, NOW, SETTINGS, stages);
+    expect(names(w, r)).toEqual(["P1"]);
+    expect(jev.calls).toHaveLength(1);
+    expect(usageRows(w.stores).map((row) => row.calls)).toEqual([1]);
+  });
+
+  // A void verdict judged heads the agent does not get: a low one still holds for the delivered part (fewer heads never
+  // answer more), a high one cannot vouch for it, so it caps at partial (S4, R7).
+  it.each([
+    [0.1, "none"],
+    [0.3, "partial"],
+    [0.9, "partial"],
+  ] as const)("TV3: a judged head erased while the verdict waits voids verdict %s: at most %s, with a log line without content", async (given, expected) => {
+    const w = fixture();
+    const lines: string[] = [];
+    const { stages } = judging(w, scopesIn("reranker"), [given]);
+    const verdictErasing = stages.c as RerankStage;
+    const cover = verdictErasing.cover.bind(verdictErasing);
+    verdictErasing.cover = async (input) => {
+      const verdict = await cover(input);
+      tombstone(w.stores.scopes.open("acme"), refOf(w, "acme", "C3"));
+      return verdict;
+    };
+    const r = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, stages, { log: jsonLogger((line) => lines.push(line)) });
+    expect(names(w, r)).toEqual(["C2", "P1"]);
+    // the delivered C2 at 0.6 alone would claim covered
+    expect(r.coverage).toBe(expected);
+    const dropped = lines.filter((line) => line.includes("coverage-verdict-capped"));
+    expect(dropped).toHaveLength(1);
+    for (const s of Object.values(STATEMENTS)) expect(dropped[0]).not.toContain(s);
+  });
+
+  it("TV4: two scopes, one verdict each over its own delivered heads, the best counts", async () => {
+    const w = fixture();
+    const { jev, stages } = judging(w, scopesIn("reranker", "pool"), [0.1, 0.9]);
+    const r = await run(w.stores, { ...BODY, scopes: ["acme", "beta"], cross_scope: true }, NOW, SETTINGS, stages);
+    expect(verdictCalls(jev).map((call) => judged(call.body)).sort()).toEqual([
+      ["C2", "C3"],
+      ["C3", "C2"],
+    ]);
+    expect(r.coverage).toBe("covered");
+  });
+
+  it("TM1: a delivery cut is what coverage and the verdict see", async () => {
+    const strict: SearchOutput = { thresholds: { relevance_conversation: 0.7, relevance_proactive: 0.9 }, notConnected: () => [], live: () => Promise.resolve([]) };
+    // the cut drops the only head at the threshold
+    const w = fixture();
+    const cut = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("pool"), null), { output: strict, delivered: () => 2 });
+    expect(cut.coverage).toBe("partial");
+    // a judged head the cut drops voids the verdict: a low one still holds, a high one caps at partial (S4, R7)
+    for (const [given, expected] of [
+      [0.1, "none"],
+      [0.3, "partial"],
+      [0.9, "partial"],
+    ] as const) {
+      const judgedCut = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker"), given), { delivered: () => 1 });
+      expect([given, judgedCut.coverage]).toEqual([given, expected]);
+    }
+    // the first bundle alone over the cap: nothing delivered but the note that something is on record (§17.11)
+    const none = await run(w.stores, { ...BODY, limit: 3 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("reranker"), null), { delivered: () => 0 });
+    expect(none.coverage).toBe("partial");
+  });
+
+  it("TS1: a proposal at rank 1 of a pool answer keeps its status, full and compact", async () => {
+    const w = fixture();
+    const r = await run(w.stores, { ...BODY, limit: 1 }, NOW, SETTINGS, staged(w, new FakeJev([BY_SCORE]), scopesIn("pool"), null));
+    expect(ruleHead(r.bundles[0]).status).toBe("proposed");
+    const compact = compactResponse(r, (v) => JSON.stringify(v).length);
+    const [first] = compact.bundles;
+    expect(first?.head).toMatchObject({ status: "proposed" });
+    expect(first?.line.startsWith("Unconfirmed")).toBe(true);
+  });
+
+  it("T5′: c's order over one scope at limit 10 judges c's first kept heads by score, as on main", async () => {
+    const w = fixture();
+    const { jev, stages } = judging(w, scopesIn(), [0.9]);
+    const r = await run(w.stores, { ...BODY, limit: 10 }, NOW, SETTINGS, stages);
+    expect(names(w, r)).toEqual(["C3", "C2", "P1"]);
+    expect(judged(verdictCalls(jev)[0]?.body)).toEqual(["C3", "C2"]);
+    expect(r.coverage).toBe("covered");
+  });
+
+  it("orderOf reads the scope's key; absent is reranker", () => {
+    const w = fixture();
+    const c = stagesWith(w, null, LIMITS, scopesIn(undefined, "pool")).c as RerankStage;
+    expect([c.orderOf("acme"), c.orderOf("beta"), c.orderOf("gamma")]).toEqual(["reranker", "pool", "reranker"]);
   });
 });
 

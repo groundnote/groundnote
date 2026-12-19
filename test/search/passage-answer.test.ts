@@ -133,6 +133,40 @@ describe("passages in stage c (D405)", () => {
       ["rule", 0.7],
     ]);
   });
+  it("under search_order pool keeps the same heads, entry and passage in turn as without c (stages-b-c.md §17, T7)", async () => {
+    const w = world();
+    addRule(w.acme, { status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] });
+    const answer = async (search_order: "reranker" | "pool") => {
+      const jev = new FakeJev([answerWith((text) => (text.includes("Spedition") ? 0.9 : text.startsWith("Black") ? 0.7 : 0.1))]);
+      const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+      const stages: SearchStages = { b: null, c: new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, search_order, providers_allowed: ["typesafe"] }], client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+      return run(w.stores, { scopes: ["acme"], text: "Haken" }, NOW, SETTINGS, stages);
+    };
+    const plain = await run(w.stores, { scopes: ["acme"], text: "Haken" });
+    const reranker = await answer("reranker");
+    const pool = await answer("pool");
+    const heads = (r: Awaited<ReturnType<typeof run>>) => r.bundles.map((b) => [b.head.kind, b.head.ref, b.head.rank.reranker]);
+    expect(plain.bundles.map((b) => b.head.kind)).toEqual(["rule", "passage"]);
+    expect(heads(pool)).toEqual([heads(reranker)[1], heads(reranker)[0]]);
+    expect(heads(pool).map(([kind, , score]) => [kind, score])).toEqual([
+      ["rule", 0.7],
+      ["passage", 0.9],
+    ]);
+    expect(pool.coverage).toBe(reranker.coverage);
+  });
+  it("c's order at limit 1 delivers the passage alone: no verdict call, coverage from its score (stages-b-c.md §17.10, R12)", async () => {
+    const w = world();
+    addRule(w.acme, { status: "confirmed", statement: "Black hooks are out of stock until May.", keywords: ["haken"] });
+    const verdict = { kind: "json", body: { answers: { "0": { noul: 0.1 } }, usage: { input_tokens: 10, output_tokens: 1 } } } as const;
+    const jev = new FakeJev([answerWith((text) => (text.includes("Spedition") ? 0.9 : text.startsWith("Black") ? 0.7 : 0.1)), verdict]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const stages: SearchStages = { b: null, c: new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log }) };
+    const r = await run(w.stores, { scopes: ["acme"], text: "Haken", limit: 1 }, NOW, SETTINGS, stages);
+    expect(r.bundles.map((b) => [b.head.kind, b.head.rank.reranker])).toEqual([["passage", 0.9]]);
+    // the verdict never judges passages, and the rule at 0.7 is not delivered: no second call, nothing holds the claim down
+    expect(jev.calls).toHaveLength(1);
+    expect(r.coverage).toBe("covered");
+  });
   it("a passage whose page was erased between the 429 and the retry sends no retry: c fails, a+b stays (D472)", async () => {
     const w = world();
     const jev = new FakeJev([

@@ -14,13 +14,18 @@ export const COVERAGE_NONE_BELOW = 0.2;
 export const COVERAGE_PARTIAL_BELOW = 0.5;
 
 export interface CoverageFacts {
-  /** Stage c scores of the heads of the answer; null where a head was not sent (a proposal). */
+  /**
+   * Stage c scores of the heads the agent receives (stages-b-c.md §17.10: after `limit`, redactions and the delivery
+   * cut, in every order); null where a head was not sent (a proposal).
+   */
   scores: readonly (number | null)[];
   /** Stage c ran for the search, so a score can vouch for relevance at all. */
   reranked: boolean;
   proactive: boolean;
   /** The JEV verdict: how likely the heads answer the query; null when none was given. */
   verdict: number | null;
+  /** The verdict judged heads the agent does not receive (stages-b-c.md §17.10): it caps at `partial`. */
+  verdictVoided?: boolean;
 }
 
 const ORDER: readonly Coverage[] = ["none", "partial", "covered"];
@@ -29,11 +34,20 @@ function lower(a: Coverage, b: Coverage): Coverage {
   return ORDER[Math.min(ORDER.indexOf(a), ORDER.indexOf(b))] ?? "none";
 }
 
-/** What the verdict allows at most. It only lowers: a JEV verdict never vouches (docs/memory.md, "Rule for every use of JEV"). */
-function verdictCeiling(verdict: number | null): Coverage {
+/**
+ * What the verdict allows at most. It only lowers: a JEV verdict never vouches (docs/memory.md, "Rule for every use of JEV").
+ * `voided`: it judged heads the agent does not receive (§17.10). Fewer heads never answer more, so a low verdict still
+ * holds for the delivered part; a high one cannot vouch for it, so it allows `partial` at most (S4).
+ */
+export function verdictCeiling(verdict: number | null, voided = false): Coverage {
   if (verdict === null) return "covered";
-  if (verdict < COVERAGE_NONE_BELOW) return "none";
-  return verdict < COVERAGE_PARTIAL_BELOW ? "partial" : "covered";
+  const ceiling: Coverage = verdict < COVERAGE_NONE_BELOW ? "none" : verdict < COVERAGE_PARTIAL_BELOW ? "partial" : "covered";
+  return voided ? lower(ceiling, "partial") : ceiling;
+}
+
+/** The higher of two claims, for the best verdict over several scopes. */
+export function coverageRank(coverage: Coverage): number {
+  return ORDER.indexOf(coverage);
 }
 
 /**
@@ -45,7 +59,7 @@ export function coverageOf(facts: CoverageFacts, thresholds: RelevanceThresholds
   if (facts.scores.length === 0) return "none";
   const threshold = facts.proactive ? thresholds.relevance_proactive : thresholds.relevance_conversation;
   const reached = facts.reranked && facts.scores.some((score) => score !== null && score >= threshold);
-  return lower(reached ? "covered" : "partial", verdictCeiling(facts.verdict));
+  return lower(reached ? "covered" : "partial", verdictCeiling(facts.verdict, facts.verdictVoided));
 }
 
 /** `coverage` of an answer that lists what is stored about something, without a query to judge. */

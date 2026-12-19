@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
-import type { Config } from "../config/file.js";
+import type { Config, SearchOrder } from "../config/file.js";
 import type { Db } from "../db/connection.js";
 import type { GrantKind } from "../db/ops-store.js";
 import { ruleRef, sourceRef } from "../domain/ids.js";
@@ -14,7 +14,7 @@ import { hasRelation, resolveHead, targetDay, type Visibility } from "./filter.j
 import { linkedEntities, selfAndAncestors, type GraphView } from "./graph-links.js";
 import type { LexicalOptions } from "./lexical/options.js";
 import { notConnected } from "../knowledge/connected.js";
-import { coverageOf, type RelevanceThresholds } from "../knowledge/coverage.js";
+import { coverageOf, coverageRank, verdictCeiling, type RelevanceThresholds } from "../knowledge/coverage.js";
 import type { Channel as ConnectedChannel, LiveEntry } from "../contracts/output.js";
 import type { Logger } from "../log.js";
 import { currentVersionsNotRejected, type VersionRow } from "./rows.js";
@@ -54,6 +54,8 @@ export interface ScopeOpener {
 /** Stage c also names its time limit (`reranker.timeout_ms`), from which `search()` sets its deadline. */
 export interface RerankSearchStage extends SearchStage {
   readonly timeoutMs: number;
+  /** `"pool"`: the heads stage c keeps in the scope stand in a+b order (stages-b-c.md §17); absent counts as `"reranker"`. */
+  orderOf?(scope: string): SearchOrder;
   /** The coverage verdict over the kept heads of one scope; null when none was given. */
   cover?(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null>;
 }
@@ -125,6 +127,11 @@ export interface SearchDeps {
   /** Errors of stages b and c that end in `failed: internal error` (class and code only). */
   log: Logger;
   output?: SearchOutput;
+  /**
+   * How many bundles of the answer the caller delivers, from the front (stages-b-c.md §17.10): the MCP tool's size cap.
+   * Coverage and the JEV verdict are assessed on those only. Absent: all, as for HTTP.
+   */
+  delivered?: (answer: SearchResponse) => number;
 }
 
 export type Channel = "mcp" | "api" | "approval" | "proactive" | "task";
@@ -267,13 +274,10 @@ function stageQuery(request: SearchRequest, channel: Channel): StageQuery {
 }
 
 /**
- * Section 7.6a and §14.3: where stage c ran, its scored heads in its order (threshold already applied,
- * `min_coverage` does not), then the proposal heads it never saw in a+b order as a+b would keep them;
- * otherwise `min_coverage` (only when > 0). Then top `limit`.
- */
-/**
- * The heads of one scope. `keepWeak`: stage c ran on this scope and put every head below its
- * threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
+ * The heads of one scope (section 7.6a, §14.3): where stage c ran, its scored heads in its order (threshold
+ * already applied, `min_coverage` does not), then the proposal heads it never saw in a+b order as a+b would keep
+ * them; otherwise `min_coverage` (only when > 0). `keepWeak`: stage c ran on this scope and put every head below
+ * its threshold, and the search serves a message; the best a+b head then stays, marked weak (Q10).
  */
 function scopeHeads(candidates: readonly Merged[], reranked: readonly Candidate[] | null, minCoverage: number, keepWeak: boolean): HeadHit[] {
   const bySeq = new Map(candidates.map((c) => [c.row.seq, c]));
@@ -340,6 +344,22 @@ function mergeHeads(rules: readonly HeadHit[], passages: readonly PassageHeadHit
   const all: ScopeHead[] = [...rules.map((hit) => ({ hit })), ...passages.map((passage) => ({ passage }))];
   const position = new Map(all.map((h, i) => [h, i]));
   return all.sort((x, y) => key(y) - key(x) || (position.get(x) ?? 0) - (position.get(y) ?? 0));
+}
+
+/**
+ * §17.3: the heads of one scope in the order stages a and b gave them, for `search_order: "pool"`. Entries by
+ * their position in the candidates, passages by theirs in the passage pool, the two in turn as in an answer
+ * without stage c (`mergeHeads(…, false)`). Same heads in, same heads out: the weak head of Q10 keeps its flag
+ * where the pool puts it.
+ */
+function inPoolOrder(heads: readonly ScopeHead[], candidates: readonly Merged[], pool: PassagePool): ScopeHead[] {
+  const ruleAt = new Map(candidates.map((c, i) => [c.row.seq, i]));
+  const passageAt = new Map(pool.heads.map((h, i) => [h.seq, i]));
+  const at = (h: ScopeHead): number => ("hit" in h ? ruleAt.get(h.hit.row.seq) : passageAt.get(h.passage.hit.seq)) ?? Number.MAX_SAFE_INTEGER;
+  const byPosition = (list: ScopeHead[]): ScopeHead[] => list.sort((x, y) => at(x) - at(y));
+  const rules = byPosition(heads.filter((h) => "hit" in h));
+  const passages = byPosition(heads.filter((h) => !("hit" in h)));
+  return interleave([rules, passages], heads.length);
 }
 
 /**
@@ -531,14 +551,14 @@ async function runStageC(
  * keeps, with a time limit of its own. Several scopes: the best verdict, as any of them can answer.
  * Absent on a failure, which leaves the score's claim as it is.
  */
-async function coverageVerdict(deps: SearchDeps, monotonic: () => number, request: SearchRequest, caller: SearchCaller, kept: readonly { scope: string; db: Db; candidates: readonly Candidate[] }[]): Promise<number | null> {
+async function coverageVerdict(deps: SearchDeps, monotonic: () => number, request: SearchRequest, caller: SearchCaller, kept: readonly { scope: string; db: Db; candidates: readonly Candidate[] }[]): Promise<(number | null)[]> {
   const stageC = deps.stages.c;
-  if (stageC?.cover === undefined) return null;
+  if (stageC?.cover === undefined) return kept.map(() => null);
   const query = stageQuery(request, caller.channel);
   const controller = new AbortController();
   const deadline = monotonic() + stageC.timeoutMs;
   try {
-    const verdicts = await Promise.all(
+    return await Promise.all(
       kept.map(async ({ scope, db, candidates }) => {
         try {
           return (await stageC.cover?.({ query, grantId: caller.grantId, scope, db, candidates, deadline, signal: controller.signal })) ?? null;
@@ -548,11 +568,15 @@ async function coverageVerdict(deps: SearchDeps, monotonic: () => number, reques
         }
       }),
     );
-    const given = verdicts.filter((verdict) => verdict !== null);
-    return given.length === 0 ? null : Math.max(...given);
   } finally {
     controller.abort();
   }
+}
+
+/** The verdict given in any scope that allows the most (D332); null when none was. A void one allows `partial` at most (S4). */
+function bestVerdict(verdicts: readonly { verdict: number; voided: boolean }[]): { verdict: number; voided: boolean } | null {
+  const allows = (v: { verdict: number; voided: boolean }): number => coverageRank(verdictCeiling(v.verdict, v.voided));
+  return verdicts.reduce<{ verdict: number; voided: boolean } | null>((best, v) => (best === null || allows(v) > allows(best) ? v : best), null);
 }
 
 /** The key of a passage head within one answer: one head per page and scope. */
@@ -748,7 +772,10 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
     const keepWeak = request.purpose === "message" && c?.state === "ran" && c.reason === null && c.candidates.length === 0;
     const rules = scopeHeads(result.candidates, reranked, settings.minCoverage, keepWeak);
     const pieces = passageHeads(passages, c?.state === "ran" ? (c.passages ?? []) : undefined, cStates[i]?.withheld ?? new Set(), settings.minCoverage);
-    return mergeHeads(rules, pieces, reranked !== null)
+    const heads = mergeHeads(rules, pieces, reranked !== null);
+    // §17.3: a scope with `search_order: "pool"` shows the same heads in a+b order
+    const ordered = reranked !== null && deps.stages.c?.orderOf?.(scope) === "pool" ? inPoolOrder(heads, result.candidates, passages) : heads;
+    return ordered
       .slice(0, request.limit)
       .map((h): ScopedHit => ("hit" in h ? { scope, db, hit: h.hit } : { scope, db, passage: h.passage, others: passages.others.get(h.passage.hit.sourceId) ?? [] }));
   });
@@ -765,45 +792,50 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   );
   const proactive = stageQuery(request, caller.channel).proactive;
   const output = deps.output ?? NO_OUTPUT;
-  // The coverage verdict reads what stage c kept, not the bundles: it runs while the passage heads are checked.
+  // §17.10: the verdict judges the scored rule heads the agent is to receive, in delivered order, while the passage
+  // heads are checked; it counts only if every judged head is delivered in the end. Proposals and passages carry no
+  // score, so they stay out, as before.
   const kept = results.flatMap(({ scope, db }, i) => {
     const c = cStates[i]?.outcome;
-    const candidates = c?.state === "ran" ? c.candidates.slice(0, COVERAGE_CANDIDATES) : [];
+    if (c?.state !== "ran") return [];
+    const scored = new Map(c.candidates.map((k) => [k.seq, k]));
+    const candidates = picked
+      .flatMap((h) => (h.scope === scope && "hit" in h && h.hit.rankReranker !== null ? [scored.get(h.hit.row.seq)] : []))
+      .filter((k): k is Candidate => k !== undefined)
+      .slice(0, COVERAGE_CANDIDATES);
     return candidates.length === 0 ? [] : [{ scope, db, candidates }];
   });
   const waited = performance.now();
-  const [verdict, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, caller, proactive)]);
+  const [verdicts, checked] = await Promise.all([coverageVerdict(deps, monotonic, request, caller, kept), runCheck(output, monotonic, scopes, picked, caller, proactive)]);
   const waiting = performance.now() - waited;
   // A redaction may also have committed while the check waited.
   const chosen = picked.filter(stands);
   const headRules = new Set(chosen.flatMap((h) => ("hit" in h ? [h.hit.row.rule_id] : [])));
   // Relevance alone orders the bundles; trust only marks them (architecture.md §17.2 "Order", E-051).
-  const bundles: Bundle[] = chosen.flatMap((h): Bundle[] => {
+  const bundleOf = (h: ScopedHit): Bundle | null => {
     const { scope, db } = h;
     if (!("hit" in h)) {
       const check = checked.states.get(passageKey(scope, h.passage.hit.sourceId)) ?? { state: "unchecked", reason: "off" };
-      const built = buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility: groupVisibility, others: h.others, headRules, check });
-      return built === null ? [] : [built];
+      return buildPassageBundle(db, h.passage, { scope, zone: settings.zone, now, visibility: groupVisibility, others: h.others, headRules, check });
     }
-    return [
-      buildBundle(db, h.hit, {
-        scope,
-        zone: settings.zone,
-        now,
-        recheckAfterDays: settings.recheckAfterDays,
-        visibility: groupVisibility,
-        conflictView: request.include_proposals === true ? "all" : "default",
-        proposedMinConfidence: settings.proposedMinConfidence,
-        visibleRules: () => {
-          const cached = rulesByScope.get(scope);
-          if (cached !== undefined) return cached;
-          const rules = currentVersionsNotRejected(db);
-          rulesByScope.set(scope, rules);
-          return rules;
-        },
-      }),
-    ];
-  });
+    return buildBundle(db, h.hit, {
+      scope,
+      zone: settings.zone,
+      now,
+      recheckAfterDays: settings.recheckAfterDays,
+      visibility: groupVisibility,
+      conflictView: request.include_proposals === true ? "all" : "default",
+      proposedMinConfidence: settings.proposedMinConfidence,
+      visibleRules: () => {
+        const cached = rulesByScope.get(scope);
+        if (cached !== undefined) return cached;
+        const rules = currentVersionsNotRejected(db);
+        rulesByScope.set(scope, rules);
+        return rules;
+      },
+    });
+  };
+  const bundles: Bundle[] = chosen.flatMap((h) => bundleOf(h) ?? []);
   const stageA: StageState = {
     state: "ran",
     duration_ms: Math.round(aDuration + resolving + performance.now() - finishing - waiting),
@@ -845,14 +877,25 @@ export async function search(deps: SearchDeps, caller: SearchCaller, request: Se
   const belowThreshold = cStates.some((c) => c.outcome?.state === "ran" && c.outcome.reason === null);
   const abstained = abstention(bundles.length, bestCandidate, settings.minCoverage, belowThreshold);
   const live = await Promise.all(scopes.map((scope) => output.live(scope, bundles.flatMap((b) => (b.head.scope !== scope || isPassageHead(b.head) ? [] : b.head.entities.map((e) => e.ref))))));
-  const coverage = coverageOf(
-    {
-      scores: bundles.map((b) => b.head.rank.reranker),
-      reranked: cStates.some((c) => c.outcome?.state === "ran"),
-      proactive,
-      verdict,
-    },
-    output.thresholds,
+  const answer: SearchResponse = { coverage: "partial", not_connected: output.notConnected(scopes), live: live.flat(), search_id: searchId, scopes, stages, query, bundles, abstained };
+  // §17.10: coverage is assessed on what the agent receives. The caller measures the answer with the longest coverage
+  // word, so the final one never delivers fewer bundles than counted here.
+  const delivered = bundles.slice(0, Math.max(0, Math.min(bundles.length, deps.delivered?.(answer) ?? bundles.length)));
+  const deliveredRules = new Set(delivered.flatMap((b) => (isPassageHead(b.head) ? [] : [`${b.head.scope}\u0000${b.head.ref.split("@")[0] ?? ""}`])));
+  const verdict = bestVerdict(
+    kept.flatMap(({ scope, candidates }, i): { verdict: number; voided: boolean }[] => {
+      const given = verdicts[i] ?? null;
+      if (given === null) return [];
+      if (candidates.every((k) => deliveredRules.has(`${scope}\u0000${ruleRef(k.ruleId)}`))) return [{ verdict: given, voided: false }];
+      // a judged head was erased meanwhile or cut from the delivery: the verdict judged more than the agent gets
+      deps.log.info("coverage-verdict-capped", { scope, judged: candidates.length });
+      return [{ verdict: given, voided: true }];
+    }),
   );
-  return { coverage, not_connected: output.notConnected(scopes), live: live.flat(), search_id: searchId, scopes, stages, query, bundles, abstained };
+  // §17.11: a first bundle alone over the cap delivers only the note that something is on record (knowledge/read.ts)
+  const coverage =
+    delivered.length === 0 && bundles.length > 0
+      ? "partial"
+      : coverageOf({ scores: delivered.map((b) => b.head.rank.reranker), reranked: cStates.some((c) => c.outcome?.state === "ran"), proactive, verdict: verdict?.verdict ?? null, verdictVoided: verdict?.voided ?? false }, output.thresholds);
+  return { ...answer, coverage };
 }
