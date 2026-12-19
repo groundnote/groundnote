@@ -12,7 +12,7 @@ import { cappedAsAgent, mergeUsage, monthIn, spentByAgentsThisMonthUsd, spentByG
 import { errorFields } from "../stage.js";
 import { coverageAsk, estimatedInputTokens, jevAskBody, jevRequestBody, MAX_REQUESTS_PER_SCORE, type JevAsk, type JevAsker, type JevClient, type JevResult } from "./jev-client.js";
 import { candidateText, peopleOf, peopleOfSource } from "./candidate-text.js";
-import type { StageCAdmission, StageCProbe } from "./probe.js";
+import { checkedProbe, type StageCAdmission, type StageCProbe } from "./probe.js";
 import { maskPersonal, personRoster } from "./pseudonyms.js";
 import { CallSlots } from "./slots.js";
 
@@ -114,7 +114,10 @@ export class RerankStage implements SearchStage {
   readonly #reserved = new Set<UsageRow>();
   readonly #slots = new CallSlots(RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE);
 
-  constructor(private readonly deps: RerankStageDeps) {}
+  constructor(private readonly deps: RerankStageDeps) {
+    // at the seam too: a probe with features beyond the statement and no pseudonym table never runs (review of #594, R11)
+    if (deps.probe !== undefined) checkedProbe(deps.probe);
+  }
 
   /** Writes what is unbooked, oldest row first, until a write fails; that one and the rest stay. */
   #book(): void {

@@ -6,6 +6,7 @@ import { jsonLogger } from "../../../src/log.js";
 import { candidateText, CONTEXT_MAX_CHARS, FEATURE_COLUMNS, FEATURE_MAX_CHARS, ITEM_MAX_CHARS, SOURCE_REDACTION_CLEARS, tiedToSource } from "../../../src/search/rerank/candidate-text.js";
 import { jevClient } from "../../../src/search/rerank/jev-client.js";
 import { CANDIDATE_FEATURES } from "../../../src/search/rerank/probe.js";
+import { PseudonymTable } from "../../../src/search/rerank/pseudonyms.js";
 import { RerankStage } from "../../../src/search/rerank/stage-c.js";
 import type { Candidate } from "../../../src/search/stage.js";
 import { insert, jamieSource, NOW } from "../../support/db.js";
@@ -111,7 +112,9 @@ describe("candidate text (F4)", () => {
     };
     const jev = new FakeJev([erasedThenBusy, answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "subject_title"] } });
+    // a probe with features beyond the statement needs its table (R11): the case's, empty here
+    const table = new PseudonymTable();
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "subject_title"], pseudonyms: () => table } });
     const r = await run(stores, { scopes: ["acme"], text: "hooks", include_proposals: true, limit: 50 }, NOW, SETTINGS, { b: null, c });
     expect(r.stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
     expect(jev.calls).toHaveLength(1);
@@ -154,7 +157,8 @@ describe("candidate text: what a source's erasure reaches (S-A) and secrets at t
     };
     const jev = new FakeJev([erasedThenBusy, answerWith(() => 0.9)]);
     const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
-    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "quote"] } });
+    const table = new PseudonymTable();
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement", "quote"], pseudonyms: () => table } });
     const r = await run(stores, { scopes: ["acme"], text: "hooks", include_proposals: true, limit: 50 }, NOW, SETTINGS, { b: null, c });
     expect(r.stages.c).toMatchObject({ state: "failed", reason: "withdrawn before sending" });
     expect(jev.calls).toHaveLength(1);

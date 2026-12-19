@@ -29,7 +29,7 @@ interface Person {
 }
 
 /** A stored name as it stands, without its mail address, angle brackets and quotes; comma and brackets kept. */
-export const rawOf = (text: string): string => text.replace(EMAIL, "").replace(/[<>"]/g, " ").replace(/\s+/g, " ").trim();
+const rawOf = (text: string): string => text.replace(EMAIL, "").replace(/[<>"]/g, " ").replace(/\s+/g, " ").trim();
 
 /**
  * The key a name is compared by: NFC, lower case, umlauts and ß as their transcription. „Jürgen Müller“ and „Juergen
@@ -44,10 +44,14 @@ const fold = (text: string): string =>
  */
 const dotless = (text: string): string => text.replace(/\u0130/g, "I").replace(/\u0131/g, "i");
 
-/** A folded name part as a pattern that reads either spelling of each transcription, and every i dotted or not, back. */
+/**
+ * A folded name part as a pattern that reads either spelling of each transcription, every i dotted or not, and any run
+ * of white space for a space back: „Wu  Li“ or a line break between the names is still „Wu Li“ (review of #594, R13).
+ */
 const spellings = (key: string): string =>
   escape(key)
     .replace(/i/g, "[iı\u0130]")
+    .replace(/ /g, "\\s+")
     .replace(/ae|oe|ue|ss/g, (pair) => ({ ae: "(?:ae|ä)", oe: "(?:oe|ö)", ue: "(?:ue|ü)", ss: "(?:ss|ß)" })[pair] ?? pair);
 
 /** „Nachname, Vorname“ as stored in many address books turned to „Vorname Nachname“; anything else as it is. */
@@ -201,9 +205,11 @@ export class PseudonymTable {
     // A hyphen may stand before a name („Meier-Schulz“); a known double surname is one alternative and, longest first,
     // matches whole. One pass over the text: a pseudonym written is never read again.
     const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(${alternatives.join("|")})(ens|es|s|'s|’s|'|’)?(?![\\p{L}\\p{N}])`, "giu");
-    return withMails.replace(pattern, (match: string, name: string, ending: string | undefined) => {
-      const pseudonym = keys.get(fold(name));
-      return pseudonym === undefined ? match : `${pseudonym}${ending ?? ""}`;
+    return withMails.replace(pattern, (_match: string, name: string, ending: string | undefined) => {
+      // fail closed (review of #594, S4): the pattern folds case wider than `fold` („Haſe“ matches „Hase“), so a match
+      // whose key is not found is still a name, masked and never returned in clear
+      const pseudonym = keys.get(fold(name.replace(/\s+/g, " "))) ?? AMBIGUOUS;
+      return `${pseudonym}${ending ?? ""}`;
     });
   }
 
