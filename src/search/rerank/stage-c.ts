@@ -11,6 +11,9 @@ import type { Candidate, PassageCandidate, SearchStage, StageInput, StageOutcome
 import { cappedAsAgent, mergeUsage, monthIn, spentByAgentsThisMonthUsd, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";
 import { errorFields } from "../stage.js";
 import { coverageAsk, estimatedInputTokens, jevAskBody, jevRequestBody, MAX_REQUESTS_PER_SCORE, type JevAsk, type JevAsker, type JevClient, type JevResult } from "./jev-client.js";
+import { candidateText, peopleOf, peopleOfSource } from "./candidate-text.js";
+import type { StageCAdmission, StageCProbe } from "./probe.js";
+import { maskPersonal, personRoster } from "./pseudonyms.js";
 import { CallSlots } from "./slots.js";
 
 /** Heads per scope sent to the reranker (code constant, docs/search/stages-b-c.md §14.1); heads past it drop. */
@@ -44,6 +47,8 @@ export interface RerankStageDeps {
   log: Logger;
   /** Clock of `deadline`, in ms; `performance.now` by default, as in `search()`. */
   monotonic?: () => number;
+  /** The measurement's probe (stages-b-c.md §18); set by `useStageC` of eval/nutzen alone, never by `src/main.ts`. Absent: today's stage c. */
+  probe?: StageCProbe;
 }
 
 function off(reason: string): StageState {
@@ -200,6 +205,61 @@ export class RerankStage implements SearchStage {
     }
   }
 
+  /**
+   * Stage c's request for score and verdict: the search text (or its terms), through the probe's request when it names
+   * one. The body cuts it to MAX_REQUEST_CHARS after that, as before; stages a and b never see it.
+   */
+  #request(query: StageQuery): string {
+    const text = query.text ?? query.terms.join(" ");
+    const request = this.deps.probe?.request;
+    return request === undefined ? text : request(text, query.proactive ? "message" : "lookup");
+  }
+
+  /**
+   * The texts stage c sends for `heads`: the statement alone without a probe, as before §18. Under a probe the candidate
+   * text of its features (D406 per item): a head whose statement holds a secret is withheld, a feature with one left
+   * out, both counted in one log line without text; `sources` are the D472 targets of the sources the texts read.
+   */
+  #texts(scope: string, db: Db, heads: readonly Candidate[], extra: { request: string; passages: readonly { sourceId: string; text: string }[] } = { request: "", passages: [] }): { heads: Candidate[]; texts: string[]; sources: string[]; shield: (text: string) => string } {
+    const probe = this.deps.probe;
+    if (probe === undefined) return { heads: [...heads], texts: heads.map((h) => statementOf(db, h)), sources: [], shield: (text) => text };
+    const kept: Candidate[] = [];
+    const texts: string[] = [];
+    const sources = new Set<string>();
+    let withheld = 0;
+    let dropped = 0;
+    // variant D (§18.5): the case's one table learns every person of the scope's graph and of every head's source before
+    // any text is written, so request, candidates, quotes and context name a person alike; masks follow the names
+    const tables = probe.pseudonyms;
+    const table = tables === undefined ? null : tables();
+    if (table !== null) {
+      // S5: the people of every passage's source too; then third parties read from the request, every field of every
+      // head uncut and every passage, all before the first text is written (seam review)
+      for (const name of [...personRoster(db), ...heads.flatMap((head) => peopleOf(db, head)), ...extra.passages.flatMap((p) => peopleOfSource(db, p.sourceId))]) table.add(name);
+      const learn = (text: string): string => {
+        table.learn(text);
+        return text;
+      };
+      learn(extra.request);
+      for (const head of heads) candidateText(db, head, probe.features, learn);
+      for (const p of extra.passages) learn(p.text);
+    }
+    const shield = table === null ? (text: string): string => text : (text: string): string => maskPersonal(table.apply(text));
+    for (const head of heads) {
+      const built = candidateText(db, head, probe.features, shield);
+      if ("withheld" in built) {
+        withheld += 1;
+        continue;
+      }
+      kept.push(head);
+      texts.push(built.text);
+      dropped += built.dropped;
+      if (built.sourceId !== null) sources.add(`source/${built.sourceId}`);
+    }
+    if (withheld + dropped > 0) this.deps.log.warn("reranker-probe-withheld", { scope, withheld_heads: withheld, dropped_features: dropped });
+    return { heads: kept, texts, sources: [...sources], shield };
+  }
+
   /** At shutdown, after the last search: one more write of what is unbooked. What it cannot write is lost, and logged. */
   flush(): void {
     this.#book();
@@ -223,6 +283,11 @@ export class RerankStage implements SearchStage {
     return this.deps.scopes.find((s) => s.name === scope)?.search_order ?? "reranker";
   }
 
+  /** Rule 12 (`"decided"`) unless the measurement's probe admits every visible head (§18). */
+  admission(): StageCAdmission {
+    return this.deps.probe?.admit ?? "decided";
+  }
+
   availability(scope: string): StageState | null {
     const { reranker, scopes, client } = this.deps;
     if (!reranker.enabled) return off("disabled in config");
@@ -235,20 +300,24 @@ export class RerankStage implements SearchStage {
 
   start(input: { query: StageQuery; grantId: string; deadline: number; signal: AbortSignal }): StageRequest {
     const { reranker, client, log } = this.deps;
-    const query = input.query.text ?? input.query.terms.join(" ");
+    const request = this.#request(input.query);
     const run = async ({ scope, db, candidates, passages = [] }: StageInput): Promise<StageOutcome> => {
       if (!reranker.enabled || client === null) return { state: "failed", reason: "disabled in config" };
       const redacted = redactedIds(db, "rule");
-      const heads = candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, RERANK_CANDIDATES);
       const pieces = passages.flatMap((p) => {
         const judged = passageForJudge(db, p);
         return "text" in judged ? [{ passage: p, text: judged.text }] : [];
       });
+      const { heads, texts, sources, shield } = this.#texts(scope, db, candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, RERANK_CANDIDATES), {
+        request,
+        passages: pieces.map((p) => ({ sourceId: p.passage.sourceId, text: p.text })),
+      });
       if (heads.length === 0 && pieces.length === 0) return { state: "ran", reason: "nothing to rerank", candidates: [], ...(passages.length === 0 ? {} : { passages: [] }) };
       // one call for both: passages follow the rules, so a scope without passages sends what it sent before
-      const statements = [...heads.map((h) => statementOf(db, h)), ...pieces.map((p) => p.text)];
+      const statements = [...texts, ...pieces.map((p) => shield(p.text))];
+      const query = shield(request);
       // Read now, sent after the waits for a place and a retry: one item erased meanwhile withdraws the whole request (D472).
-      const targets = [...heads.map((h) => `rule/${h.ruleId}`), ...pieces.map((p) => `source/${p.passage.sourceId}`)];
+      const targets = [...heads.map((h) => `rule/${h.ruleId}`), ...sources, ...pieces.map((p) => `source/${p.passage.sourceId}`)];
       const stillSendable = (): boolean => targetsSendable(db, targets);
       const metered = await this.#metered(scope, input, () => jevRequestBody(reranker.model, query, statements), () => client.score({ query, statements, deadline: input.deadline, signal: input.signal, stillSendable }));
       if (metered.state === "stopped") return metered.outcome;
@@ -292,12 +361,12 @@ export class RerankStage implements SearchStage {
   async cover(input: { query: StageQuery; grantId: string; scope: string; db: Db; candidates: readonly Candidate[]; deadline: number; signal: AbortSignal }): Promise<number | null> {
     const { log } = this.deps;
     if (input.candidates.length === 0) return null;
-    const query = input.query.text ?? input.query.terms.join(" ");
     const redacted = redactedIds(input.db, "rule");
-    const heads = input.candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, COVERAGE_CANDIDATES);
+    const request = this.#request(input.query);
+    const { heads, texts: statements, sources, shield } = this.#texts(input.scope, input.db, input.candidates.filter((c) => !redacted.has(c.ruleId)).slice(0, COVERAGE_CANDIDATES), { request, passages: [] });
     if (heads.length === 0) return null;
-    const statements = heads.map((h) => statementOf(input.db, h));
-    const targets = heads.map((h) => `rule/${h.ruleId}`);
+    const query = shield(request);
+    const targets = [...heads.map((h) => `rule/${h.ruleId}`), ...sources];
     const stillSendable = (): boolean => targetsSendable(input.db, targets);
     const metered = await this.ask(input.scope, input.grantId, { ...coverageAsk(query, statements), deadline: input.deadline, signal: input.signal, stillSendable });
     if (metered.state === "stopped") return null;

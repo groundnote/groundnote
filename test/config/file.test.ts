@@ -129,6 +129,15 @@ describe("parseConfig", () => {
     expect(refusalOf({ ...config, scopes: [{ name: "privat", providers_allowed: ["typesafe"], reranker: true, rerank_search: false }] }).message).toContain("rerank_search");
   });
 
+  it("refuses the stage c probe's fields on a scope: only the measurement runner sets them (stages-b-c.md §18, F1)", () => {
+    const scope = { name: "privat", providers_allowed: ["typesafe"], reranker: true };
+    const config = { ...validConfig(), scopes: [scope], search: { semantic: { enabled: false }, reranker: { enabled: true } } };
+    expect(parseConfig(config).scopes).toHaveLength(1);
+    for (const [key, value] of [["probe", { admit: "visible", features: ["statement"] }], ["admit", "visible"], ["features", ["statement"]]] as const) {
+      expect(refusalOf({ ...config, scopes: [{ ...scope, [key]: value }] }).message).toContain(key);
+    }
+  });
+
   it.each([
     ["unknown semantic model", { semantic: { enabled: true, model: "e5" } }, "search.semantic.model"],
     ["empty model_dir", { semantic: { enabled: true, model_dir: "" } }, "search.semantic.model_dir"],

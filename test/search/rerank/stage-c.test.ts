@@ -6,7 +6,8 @@ import { jsonLogger } from "../../../src/log.js";
 import { RELATION_GRANT, SUPPORT_GRANT } from "../../../src/memory/runtime.js";
 import { recordUsage } from "../../../src/search/rerank/budget.js";
 import { compactResponse } from "../../../src/search/compact.js";
-import { estimatedInputTokens, jevClient } from "../../../src/search/rerank/jev-client.js";
+import { coverageAsk, estimatedInputTokens, jevAskBody, jevClient, jevRequestBody, MAX_REQUEST_CHARS } from "../../../src/search/rerank/jev-client.js";
+import type { StageCProbe } from "../../../src/search/rerank/probe.js";
 import { RERANK_CALLS_PER_GRANT, RERANK_CALLS_PER_INSTANCE, RERANK_CANDIDATES, RerankStage, type RerankScope } from "../../../src/search/rerank/stage-c.js";
 import type { SearchOutput, SearchRunSettings, SearchStages } from "../../../src/search/search.js";
 import { NOW, type Stores } from "../../support/db.js";
@@ -1030,5 +1031,147 @@ describe("stage c under parallel searches (D267)", () => {
     // released at their deadline: whether the deadline or the release ends them first is timing, either fails
     expect((await Promise.all(holders)).map((r) => r.stages.c.state)).toEqual(["failed", "failed"]);
     expect(w.lines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.event === "reranker-busy")).toEqual([expect.objectContaining({ level: "warn", scope: "acme" })]);
+  });
+});
+
+describe("the stage c probe of the measurement (stages-b-c.md §18)", () => {
+  // a+b order P1 (proposal), C1, C2, C3 as in §17.7; the probe's scores give the proposal 0.7 as well
+  const TEXT = {
+    P1: "Hooks hooks hooks for the hall.",
+    C1: "Hooks are counted in the hall in March.",
+    C2: "Hooks for the hall are ordered in spring.",
+    C3: "Black hooks are out of stock until May, the supplier said on the phone last week.",
+  } as const;
+  type Name = keyof typeof TEXT;
+  const SCORE: Record<string, number> = { [TEXT.P1]: 0.7, [TEXT.C1]: 0.2, [TEXT.C2]: 0.6, [TEXT.C3]: 0.9 };
+  const BY_SCORE = answerWith((rule) => SCORE[rule] ?? 0);
+  const LIMITS: RerankerConfig = { ...ON, threshold: 0.3, threshold_proactive: 0.5 };
+  const VERDICT = { kind: "json", body: { answers: { "0": { noul: 0.9 } }, usage: { input_tokens: 10, output_tokens: 1 } } } as const;
+  const VISIBLE: StageCProbe = { admit: "visible", features: ["statement"] };
+  type Order = "reranker" | "pool";
+
+  function fixture(): World & { named: Map<string, Name> } {
+    const { stores, acme } = searchScopes();
+    const named = new Map<string, Name>();
+    for (const name of ["P1", "C1", "C2", "C3"] as const) {
+      const id = addRule(acme, { status: name === "P1" ? "proposed" : "confirmed", statement: TEXT[name], keywords: ["haken"], saidAt: `2026-03-${String(20 - Number(name.slice(1)))}T09:00:00Z` });
+      named.set(`rule/${id}`, name);
+    }
+    return { stores, ids: [], lines: [], named };
+  }
+
+  function probed(w: World, jev: FakeJev, probe: StageCProbe | undefined, order: Order = "reranker", withAsker = false): SearchStages {
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const scopes: RerankScope[] = [{ name: "acme", reranker: true, providers_allowed: ["typesafe"], search_order: order }];
+    const log = jsonLogger((line) => w.lines.push(line));
+    return { b: null, c: new RerankStage({ reranker: LIMITS, scopes, client, ...(withAsker ? { asker: client } : {}), ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log, ...(probe === undefined ? {} : { probe }) }) };
+  }
+
+  const names = (w: { named: Map<string, Name> }, r: Awaited<ReturnType<typeof run>>): (Name | undefined)[] => r.bundles.map((b) => w.named.get(b.head.ref.split("@")[0] ?? ""));
+  const logRows = (w: World) => w.stores.scopes.open("acme").prepare("SELECT refs, stages FROM search_log ORDER BY rowid").all() as { refs: string; stages: string }[];
+
+  it("F0: without a probe the score and verdict bodies, the answer and the search_log row are today's", async () => {
+    const w = fixture();
+    const jev = new FakeJev([BY_SCORE, VERDICT]);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, probed(w, jev, undefined, "reranker", true));
+    expect(jev.calls.map((c) => c.body)).toEqual([
+      jevRequestBody("jev-1.14.0", "hooks", [TEXT.C1, TEXT.C2, TEXT.C3]),
+      jevAskBody("jev-1.14.0", coverageAsk("hooks", [TEXT.C3, TEXT.C2])),
+    ]);
+    expect(names(w, r)).toEqual(["C3", "C2", "P1"]);
+    expect([r.abstained, r.coverage, r.stages.c.state, r.stages.c.reason]).toEqual([null, "covered", "ran", null]);
+    const [row] = logRows(w);
+    expect(JSON.parse(row?.refs ?? "[]")).toEqual(r.bundles.map((b) => b.head.ref));
+  });
+
+  it("F0: a probe that admits decided heads with the statement alone sends and answers byte for byte as without one", async () => {
+    const plain = fixture();
+    const without = new FakeJev([BY_SCORE, VERDICT]);
+    const a = await run(plain.stores, BODY, NOW, SETTINGS, probed(plain, without, undefined, "reranker", true));
+    const same = fixture();
+    const with_ = new FakeJev([BY_SCORE, VERDICT]);
+    const b = await run(same.stores, BODY, NOW, SETTINGS, probed(same, with_, { admit: "decided", features: ["statement"] }, "reranker", true));
+    expect(with_.calls.map((c) => c.body)).toEqual(without.calls.map((c) => c.body));
+    expect([names(same, b), b.abstained, b.coverage, b.stages.c.state]).toEqual([names(plain, a), a.abstained, a.coverage, a.stages.c.state]);
+    // durations differ run to run; state and reason per stage do not
+    const states = (w: World) => logRows(w).map((row) => Object.entries(JSON.parse(row.stages) as Record<string, { state?: string; reason?: string | null }>).map(([k, v]) => [k, v.state, v.reason]));
+    expect(states(same)).toEqual(states(plain));
+  });
+
+  it("F2: visible sends proposals too, orders by score only and appends no head unscored", async () => {
+    const w = fixture();
+    const jev = new FakeJev([BY_SCORE]);
+    const r = await run(w.stores, BODY, NOW, SETTINGS, probed(w, jev, VISIBLE));
+    expect(jev.calls[0]?.body).toBe(jevRequestBody("jev-1.14.0", "hooks", [TEXT.P1, TEXT.C1, TEXT.C2, TEXT.C3]));
+    expect(names(w, r)).toEqual(["C3", "P1", "C2"]);
+    expect(r.bundles.map((b) => b.head.rank.reranker)).toEqual([0.9, 0.7, 0.6]);
+  });
+
+  it("F2: visible sends at most the first 50 heads whatever their status; the rest drop", async () => {
+    const { stores, acme } = searchScopes();
+    for (let i = 0; i < RERANK_CANDIDATES + 5; i += 1) addRule(acme, { status: i % 2 === 0 ? "proposed" : "confirmed", statement: `Hooks rule number ${String(i)}.`, keywords: ["haken"] });
+    const w: World = { stores, ids: [], lines: [] };
+    const jev = new FakeJev([answerWith(() => 0.7)]);
+    const r = await run(stores, BODY, NOW, SETTINGS, probed(w, jev, VISIBLE));
+    expect(Object.keys((JSON.parse(jev.calls[0]?.body ?? "") as { questions: object }).questions)).toHaveLength(RERANK_CANDIDATES);
+    expect(r.bundles).toHaveLength(RERANK_CANDIDATES);
+    expect(r.bundles.every((b) => b.head.rank.reranker !== null)).toBe(true);
+  });
+
+  it("F2: Q10's weak head comes from every head under visible, from decided ones without a probe", async () => {
+    const message = { ...BODY, purpose: "message" };
+    const low = answerWith(() => 0.1);
+    const decided = fixture();
+    const today = await run(decided.stores, message, NOW, SETTINGS, probed(decided, new FakeJev([low]), undefined));
+    expect(today.bundles.map((b, i) => [names(decided, today)[i], ruleHead(b).weak])).toEqual([
+      ["C1", true],
+      ["P1", undefined],
+    ]);
+    const visible = fixture();
+    const probe = await run(visible.stores, message, NOW, SETTINGS, probed(visible, new FakeJev([low]), VISIBLE));
+    expect(probe.bundles.map((b, i) => [names(visible, probe)[i], ruleHead(b).weak])).toEqual([["P1", true]]);
+  });
+
+  it("F3: pool with visible lets c filter every head and keeps the a+b order", async () => {
+    const w = fixture();
+    const r = await run(w.stores, BODY, NOW, SETTINGS, probed(w, new FakeJev([BY_SCORE]), VISIBLE, "pool"));
+    expect(names(w, r)).toEqual(["P1", "C2", "C3"]);
+    expect(r.bundles.map((b) => b.head.rank.reranker)).toEqual([0.7, 0.6, 0.9]);
+  });
+});
+
+describe("the probe's request (stages-b-c.md §18.4, F5)", () => {
+  const LIMITS: RerankerConfig = { ...ON, threshold: 0.3, threshold_proactive: 0.5 };
+  const VERDICT = { kind: "json", body: { answers: { "0": { noul: 0.9 } }, usage: { input_tokens: 10, output_tokens: 1 } } } as const;
+
+  function stage(w: World, jev: FakeJev, request: (text: string, purpose: "lookup" | "message") => string): SearchStages {
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const c = new RerankStage({ reranker: LIMITS, scopes: SCOPES, client, asker: client, ops: w.stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "decided", features: ["statement"], request } });
+    return { b: null, c };
+  }
+
+  it("reaches the score and the verdict request only; stages a and b find the same heads", async () => {
+    const w = world();
+    const plain = await run(w.stores, BODY, NOW, SETTINGS);
+    const jev = new FakeJev([SCORED, VERDICT]);
+    const seen: [string, string][] = [];
+    const r = await run(w.stores, { ...BODY, purpose: "message" }, NOW, SETTINGS, stage(w, jev, (text, purpose) => {
+      seen.push([text, purpose]);
+      return `Find what answers: ${text}`;
+    }));
+    expect(seen.every(([text, purpose]) => text === "hooks" && purpose === "message")).toBe(true);
+    for (const call of jev.calls) expect((JSON.parse(call.body) as { state: { request: string } }).state.request).toBe("Find what answers: hooks");
+    expect(jev.calls).toHaveLength(2);
+    expect(r.query).toEqual(plain.query);
+    expect(r.stages.a.state).toBe(plain.stages.a.state);
+  });
+
+  it("is cut after it to MAX_REQUEST_CHARS", async () => {
+    const w = world();
+    const jev = new FakeJev([SCORED, VERDICT]);
+    await run(w.stores, BODY, NOW, SETTINGS, stage(w, jev, (text) => `${text} ${"x".repeat(MAX_REQUEST_CHARS * 2)}`));
+    const request = (JSON.parse(jev.calls[0]?.body ?? "") as { state: { request: string } }).state.request;
+    expect(Array.from(request)).toHaveLength(MAX_REQUEST_CHARS);
+    expect(request.startsWith("hooks ")).toBe(true);
   });
 });
