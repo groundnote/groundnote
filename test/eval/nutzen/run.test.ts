@@ -1023,6 +1023,27 @@ describe("eval:nutzen run --variant (SCHNITT §7.12, F6)", () => {
     ]);
   });
 
+  it("R4: a history line without a variant is production: the first --variant production run reads its unconfirmed refs", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"));
+    const source = sourceFile(true);
+    expect(await main(["freeze", "--scope", "acme", "--from", source], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w)], w.deps)).toBe(2);
+    rejectProposal(source);
+    expect(await main(["freeze", "--scope", "acme", "--from", source], w.deps)).toBe(0);
+    // production needs no release, so acme may run it
+    expect(await main(["run", ...abcOf(w), "--variant", "production"], w.deps)).toBe(2);
+    expect(w.out.find((line) => line.startsWith("acme verdict=") && line.includes(" variant=production "))).toMatch(/ unconfirmed_wrong=1\/1 unconfirmed_unjudged=0 /);
+  });
+
+  it("proactive: a mail case without an expected statement counts too (measure.ts, negative mail case)", async () => {
+    const w = world(undefined, KEY, jevAnswer("jev-1.16.0"), ["privat"]);
+    expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);
+    expect(await main(["run", ...abcOf(w, ["privat"]), "--variant", "production,jev-only"], w.deps)).toBe(2);
+    const lines = w.out.filter((line) => line.includes(" group=mail proactive "));
+    expect(lines).toHaveLength(2);
+    for (const line of lines) expect(line).toMatch(/ group=mail proactive cases=1 shown=\d+ heads_shown=\d+ abstained=\d+ same_as_production=\d+$/);
+  });
+
   it("ablation: --features takes sets apart by ';', each a jev-only run of its own, each with its dry run line", async () => {
     const w = world(undefined, null, jevAnswer("jev-1.16.0"), ["privat"]);
     expect(await main(["freeze", "--scope", "privat", "--from", sourceFile(true, "privat")], w.deps)).toBe(0);

@@ -4,7 +4,7 @@ import type { RerankerConfig } from "../../../src/config/file.js";
 import { jsonLogger } from "../../../src/log.js";
 import { candidateText, CONTEXT_MAX_CHARS, FEATURE_COLUMNS, FEATURE_MAX_CHARS } from "../../../src/search/rerank/candidate-text.js";
 import { jevClient } from "../../../src/search/rerank/jev-client.js";
-import { CANDIDATE_FEATURES } from "../../../src/search/rerank/probe.js";
+import { CANDIDATE_FEATURES, checkedProbe } from "../../../src/search/rerank/probe.js";
 import { maskPersonal, personRoster, PseudonymTable } from "../../../src/search/rerank/pseudonyms.js";
 import { RerankStage } from "../../../src/search/rerank/stage-c.js";
 import type { Candidate } from "../../../src/search/stage.js";
@@ -424,5 +424,46 @@ describe("security review round 4: a stored raw form is a key of its own", () =>
     const out = table.apply('people: "Li, Wu" <wu@example.org>, Wu Li (WL), Wu Li');
     expect(out).toBe(`people: "${table.pseudonymOf("Wu Li") ?? "missing"}" <${table.pseudonymOf("Wu Li") ?? "missing"}>, ${table.pseudonymOf("Wu Li WL") ?? "missing"}, ${table.pseudonymOf("Wu Li") ?? "missing"}`);
     expect(out).not.toMatch(/\bLi\b|\bWu\b|WL/);
+  });
+});
+
+describe("review of #594 (S1 to S3)", () => {
+  it("S1: a dotted capital I and a dotless i compare as I and i, in the key and in the text", () => {
+    const table = new PseudonymTable();
+    table.add("İlknur Yılmaz");
+    expect(table.apply("people: İlknur Yılmaz")).toBe("people: Person-A");
+    expect(table.apply("Frau Yilmaz und Ilknur")).toBe("Frau Person-A und Person-A");
+  });
+
+  it("S1: a sender with a dotted capital I leaves no name in the recorded body", async () => {
+    const { stores, acme } = searchScopes();
+    const id = "mail:<s1@example.org>";
+    insert(acme, "source", jamieSource({ id, kind: "mail", title: "Haken", sender: "İsmail Kaya <ik@example.org>", excerpt: "Die Haken kommen im Mai.", fulltext_sha256: "b".repeat(64) }));
+    const rule = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], sourceId: id, timestampS: null, quote: "Die Haken kommen im Mai" });
+    const table = new PseudonymTable();
+    const jev = new FakeJev([answerWith(() => 0.9)]);
+    const client = jevClient({ apiKey: API_KEY, model: "jev-1.14.0", fetch: jev.fetch, now: () => performance.now() });
+    const c = new RerankStage({ reranker: ON, scopes: [{ name: "acme", reranker: true, providers_allowed: ["typesafe"] }], client, ops: stores.ops, zone: "Europe/Berlin", now: () => NOW, log: jsonLogger(() => undefined), probe: { admit: "visible", features: ["statement", "speaker_sender"], pseudonyms: () => table } });
+    const request = c.start({ query: { text: "haken", terms: ["haken"], variants: {}, includeProposals: true, proactive: false }, grantId: "service:1", deadline: performance.now() + 60_000, signal: new AbortController().signal });
+    await request.run({ scope: "acme", db: acme, candidates: [{ scope: "acme", ruleId: rule, seq: 0, version: 2, score: 0 }] });
+    const body = jev.calls[0]?.body ?? "";
+    expect(body).toContain("people: Person-A");
+    for (const name of ["İsmail", "Ismail", "Kaya", "ik@example.org"]) expect(body).not.toContain(name);
+  });
+
+  it("S2: the people line is built from the normalised names, so a doubled space still meets the table", () => {
+    const { acme } = searchScopes();
+    const rule = addRule(acme, { status: "confirmed", statement: "The haken arrive in May.", keywords: ["haken"], speaker: "Wu  Li" });
+    const table = new PseudonymTable();
+    table.add("Wu  Li");
+    const built = candidateText(acme, { scope: "acme", ruleId: rule, seq: 0, version: 2, score: 0 }, ["statement", "speaker_sender"], (text) => maskPersonal(table.apply(text)));
+    if (!("text" in built)) throw new Error("withheld");
+    expect(built.text.split("\n")[1]).toBe("people: Person-A");
+  });
+
+  it("S3: a probe with features beyond the statement and no pseudonym table is refused", () => {
+    expect(() => checkedProbe({ admit: "visible", features: ["statement", "speaker_sender"] })).toThrow(/pseudonym/);
+    expect(() => checkedProbe({ admit: "visible", features: ["statement"] })).not.toThrow();
+    expect(() => checkedProbe({ admit: "visible", features: ["statement", "status"], pseudonyms: () => new PseudonymTable() })).not.toThrow();
   });
 });
