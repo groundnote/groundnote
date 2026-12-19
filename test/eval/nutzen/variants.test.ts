@@ -47,6 +47,11 @@ describe("variants and the release switch", () => {
       expect(() => { releaseCheck(plan); }).toThrow(expect.objectContaining({ code: "release-missing" }) as Error);
       expect(() => { releaseCheck({ ...plan, dryRun: true }); }).not.toThrow();
     }
+    // R14: a feature of the enum that the release list does not name ends release-missing, except in a dry run
+    const withStatus = { ...ok, variants: ["jev-only"] as const, features: ["statement", "status"] as const };
+    expect(() => { releaseCheck(withStatus, ["statement"]); }).toThrow(expect.objectContaining({ code: "release-missing", message: expect.stringMatching(/features status are not released/) as string }) as Error);
+    expect(() => { releaseCheck({ ...withStatus, dryRun: true }, ["statement"]); }).not.toThrow();
+    expect(() => { releaseCheck(withStatus); }).not.toThrow();
     // production and pool set no probe: no scope limit for them
     expect(() => { releaseCheck({ ...ok, variants: ["production", "pool"], scopes: ["acme"] }); }).not.toThrow();
   });
