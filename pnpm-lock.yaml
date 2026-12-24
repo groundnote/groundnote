@@ -31,8 +31,8 @@ importers:
         specifier: 4.13.22
         version: 4.13.22
       imapflow:
-        specifier: 2.12.2
-        version: 2.12.2
+        specifier: 2.15.1
+        version: 2.15.1
       jose:
         specifier: 6.2.18
         version: 6.2.18
@@ -1264,8 +1264,8 @@ packages:
   '@vitest/spy@5.1.2':
     resolution: {integrity: sha512-PQl0/3+p9GaY71+MHywN6oyHfLhVDD5kcbm7oNRldA2F0ExMU3S8RQdnpteJ9gFAdK5P6KCgE6LqCpUgy57KzA==}
 
-  '@zone-eu/mailsplit@5.4.31':
-    resolution: {integrity: sha512-P031SeyobwXE/aZf1f/hN9RZm/t8ZSibCUYA7Us6Fory4b1p5HxNEA08YcfTynkPnvJ3nFjMFguwSp30TXc4Tw==}
+  '@zone-eu/mailsplit@5.4.32':
+    resolution: {integrity: sha512-rgc7rw0RKULHxjPA5Y6wObazknb9vWAPmx2+wkF5WiDcQ8NIQHLcLyJ0lNYL4NeSiAc8LRngrJougu4T5BneFg==}
     engines: {node: '>=20.0.0'}
 
   accepts@2.0.0:
@@ -1746,8 +1746,8 @@ packages:
     resolution: {integrity: sha512-0c3zcBRlWmcKhcIQWckzkYncJRv5HHB8O32wO/FcWL8DDXWDJgiEF6SX9ThbTv5h/eZ+xJK+VvDjjQ+cQJhp3Q==}
     engines: {node: '>= 4'}
 
-  imapflow@2.12.2:
-    resolution: {integrity: sha512-GnccN3rytpmsbEriYi3R1gLqWnXH2Dp4iAWYcY3sAUNRZ2zpBz8qSB0YSDTa58NSeTA6VGlAPMfbauQo0gnUGA==}
+  imapflow@2.15.1:
+    resolution: {integrity: sha512-MBhov2rNDErNdi6WuJyrBdEXD8ki8VeuTjGlQrX3Ly8qnY5urTZmaVbiahXKpSzT782tRnNKhTwTxRV/+yeBVA==}
     engines: {node: '>=20.0.0'}
 
   import-meta-resolve@4.2.0:
@@ -1762,6 +1762,10 @@ packages:
 
   ip-address@10.7.6:
     resolution: {integrity: sha512-00LYkM6byILa9eQIx6qoaXCM40xTLd56AZ4vyaPW3YTyb49VZYPo5xsiAq4tuQ54GH4R7gVdYScJ1B7B77PuTg==}
+    engines: {node: '>= 12'}
+
+  ip-address@10.7.7:
+    resolution: {integrity: sha512-He15rAs4jip5AEAz7XM9L+S6Y8LBMIDj6YewbYuJfmDnOCKWb+3TLOGnHFBTAIW7wpm5ohtZ+Xyo5PEaG+O2vQ==}
     engines: {node: '>= 12'}
 
   ipaddr.js@1.9.1:
@@ -3634,7 +3638,7 @@ snapshots:
 
   '@vitest/spy@5.1.2': {}
 
-  '@zone-eu/mailsplit@5.4.31':
+  '@zone-eu/mailsplit@5.4.32':
     dependencies:
       libbase64: 1.4.1
       libmime: 5.6.5
@@ -4175,9 +4179,9 @@ snapshots:
 
   ignore@7.0.17: {}
 
-  imapflow@2.12.2:
+  imapflow@2.15.1:
     dependencies:
-      '@zone-eu/mailsplit': 5.4.31
+      '@zone-eu/mailsplit': 5.4.32
       encoding-japanese: 2.5.0
       iconv-lite: 0.7.3
       libbase64: 1.4.1
@@ -4193,6 +4197,8 @@ snapshots:
   inherits@2.0.4: {}
 
   ip-address@10.7.6: {}
+
+  ip-address@10.7.7: {}
 
   ipaddr.js@1.9.1: {}
 
@@ -4726,7 +4732,7 @@ snapshots:
 
   socks@2.8.11:
     dependencies:
-      ip-address: 10.7.6
+      ip-address: 10.7.7
       smart-buffer: 4.2.0
 
   sonic-boom@4.2.1:
