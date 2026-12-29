@@ -1,7 +1,7 @@
 import type { Db } from "../db/connection.js";
 import { ruleRef } from "../domain/ids.js";
 import { approvalUrl } from "../domain/proposals.js";
-import { answerabilityOf, answerReading } from "../trust/answerable.js";
+import { answerabilityOf, type AnswerReading } from "../trust/answerable.js";
 import type { AskOutcome } from "../trust/asks.js";
 import { basisOf } from "../trust/level.js";
 import { undecidableOf } from "../trust/undecidable.js";
@@ -24,6 +24,8 @@ export interface AnswerInput {
 export interface AnswerContext extends DecideContext {
   /** `public_url`: a refusal that needs the page names it (`approval_url`). */
   publicUrl: string;
+  /** What the list read by as well (`frontEndReading`), made inside the caller's transaction. */
+  reading: AnswerReading;
 }
 
 export interface AnswerError {
@@ -83,7 +85,7 @@ export function answerAsk(db: Db, input: AnswerInput, context: AnswerContext): A
       if (input.version !== head.version) return refuse({ status: 409, code: "version-outdated", current });
       const basis = basisOf(db, { rule_id: input.ruleId, version: head.version, status: head.status });
       if (basis === "person" || basis === "operator_on_use") return refuse({ status: 409, code: "already-decided", current });
-      if (!answerabilityOf(db, input.ruleId, head.version, answerReading(db, context.structure.zone)).answerable) {
+      if (!answerabilityOf(db, input.ruleId, head.version, context.reading).answerable) {
         return refuse({ status: 409, code: "approval-page-only", approval_url: approvalUrl(context.publicUrl, input.ruleId) });
       }
     }

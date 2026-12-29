@@ -515,8 +515,16 @@ describe("429 rate-limited", () => {
     for (let i = 0; i < LATE_CHECKS_PER_SECOND; i++) expect(await from("192.0.2.1", "garbage")).toBe(429);
     expect(await from("192.0.2.1")).toBe(429);
     expect(await from("192.0.2.2")).toBe(200);
+  });
+
+  it("a second later the late checks are back, while the address' own budget is still spent", async () => {
+    const t = await asksApp({ limits: { requests_per_minute: 1 } });
+    const garbage = async (): Promise<number> => (await t.send("GET", "/v1/asks?scope=acme", "", { proof: "garbage" })).status;
+    expect(await garbage()).toBe(401);
+    for (let i = 0; i < LATE_CHECKS_PER_SECOND; i++) expect(await garbage()).toBe(429);
     t.at(new Date(LATER.getTime() + 1000));
-    expect(await from("192.0.2.1", "garbage")).toBe(429);
+    expect((await t.list()).status).toBe(200);
+    expect(await garbage()).toBe(429);
   });
 
   it("behind a trusted proxy one address does not spend another's", async () => {

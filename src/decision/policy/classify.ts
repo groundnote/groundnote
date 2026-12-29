@@ -430,6 +430,11 @@ const TEXT_DOUBTS: readonly DoubtId[] = [
   "scan-truncated", "non-ascii-digits", "mixed-script", "combining-mark", "foreign-letter", "amount-words", "digit-run",
 ];
 
+/** Whether the payment check of P (§5.3, class `payment`) finds something in these texts, read as the classification reads them. */
+export function namesPayment(texts: readonly ScanText[], approval: ApprovalConfig | undefined): boolean {
+  return [...scan(texts, (approval ?? DEFAULTS).amount_threshold_eur, true).patterns].some((id) => classOf(id) === "payment");
+}
+
 const ordered = (found: ReadonlySet<ClassPatternId>): ClassPatternId[] => CLASS_PATTERNS.filter((p) => found.has(p));
 
 export function senderConfig(approval: ApprovalConfig, scope: string): SenderConfig {

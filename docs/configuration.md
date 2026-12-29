@@ -208,8 +208,9 @@ The front end reads `GET /v1/asks?scope=<scope>&limit=<1 to 20>` and answers wit
 statement, quote, source title and the names in `confirms` are foreign text: escape them, make hidden characters visible
 and show them as a quotation. A yes confirms more than the sentence: **show everything `confirms` holds** (who owes what
 until when, who was there, from when, whom it is about, who said it) beside the statement, and mark the quote where
-`quote_doubted` is `true`. Do not shorten a name. Where `decidable` is `false`, link to `approval_url` instead of offering
-an answer.
+`quote_doubted` is `true`. Do not shorten a name or a date: Groundnote delivers any valid day, and `0027-01-04` must not
+read as a day of 2027, so write years in full and offer no answer where one lies outside a sensible range (such as 1900
+to 2199). Where `decidable` is `false`, link to `approval_url` instead of offering an answer.
 
 Roll out the image before a configuration with `delegate`: the `access` schema is strict, so an older image refuses the
 key and does not start.

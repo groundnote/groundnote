@@ -6,6 +6,7 @@ import { loadEntity, pathNames } from "../graph/read.js";
 import { currentResolver } from "../identity/current.js";
 import { detectInjectionSignals } from "../security/injection-signals.js";
 import { findSecrets } from "../security/secrets.js";
+import { COMBINING_MARK, NON_ASCII_DIGIT } from "../text/scan.js";
 import { hasLookalikeWord, hasMixedScript } from "../text/skeleton.js";
 
 /*
@@ -32,16 +33,23 @@ const STEP = "›";
 const PATH_SEPARATOR = ` ${STEP} `;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
 
+/** The doubts that hold a statement back (`HELD_DOUBTS`): letters of two scripts, a mark left on a letter, digits of another script. */
+function hidesText(name: string): boolean {
+  const composed = name.normalize("NFKC");
+  return hasMixedScript(name) || COMBINING_MARK.test(composed) || NON_ASCII_DIGIT.test(composed);
+}
+
 /**
  * Whether these names may leave for a front end. An agent sets the name of an entity and no classification of the statement
  * reads it (`proposalTexts`), so it is scanned here, every part and the whole, for what would hold a statement back: a
- * credential, an instruction, letters that imitate others. A name holding the path's own separator would read as a path
+ * credential, an instruction, letters that imitate others. A name without a letter or digit that `uniqueKey` keeps equals
+ * nothing and everything, so it says nothing either. A name holding the path's own separator would read as a path
  * to another entity.
  */
 export function admissible(parts: readonly string[]): boolean {
   const texts = [...parts, parts.join(PATH_SEPARATOR)];
   return (
-    parts.every((part) => LETTER_OR_DIGIT.test(part) && !part.includes(STEP) && !hasMixedScript(part)) &&
+    parts.every((part) => LETTER_OR_DIGIT.test(uniqueKey(part)) && !part.includes(STEP) && !hidesText(part)) &&
     findSecrets(texts).length === 0 &&
     !texts.some((text) => hasLookalikeWord(text) || detectInjectionSignals(text).length > 0)
   );

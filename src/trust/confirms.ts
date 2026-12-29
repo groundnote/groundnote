@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { DETAILS, type EntryKind } from "../contracts/kinds.js";
 import type { Db } from "../db/connection.js";
-import { jamieWindows, labelAtQuote, type SpokenSegment } from "../domain/quote-check.js";
+import { jamieWindows, labelAtQuote, quoteFromAttachment, quoteSpan, type SpokenSegment } from "../domain/quote-check.js";
+import type { ScanText } from "../domain/kinds/proposal-texts.js";
+import { readingTexts, readStoredReading } from "../domain/kinds/reading.js";
+import type { StoredRow } from "../domain/kinds/stored-request.js";
 import { Day, Relation } from "../domain/schemas.js";
 import { isMediated } from "../domain/source-origin.js";
 import { dayInZone } from "../domain/time.js";
@@ -84,20 +87,8 @@ export const TELL: KindTable = {
   }),
 };
 
-interface VersionRow {
-  kind: EntryKind;
-  statement: string;
-  source_id: string;
-  quote: string;
-  timestamp_s: number | null;
-  source_link: string | null;
-  said_at: string;
-  speaker: string | null;
-  relations: string;
-  valid_from: string;
+interface VersionRow extends StoredRow {
   valid_until: string | null;
-  expires_on: string | null;
-  details: string | null;
   source_kind: string;
   sender: string | null;
   feeder: string;
@@ -110,9 +101,11 @@ const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
  * Whether the name stands in the text as whole words, both read as the graph compares names. What touches it without a
  * space must hold no letter or digit, so neither `Nordwind` nor `Nord-Süd` nor `nord.example` names `Nord`.
  */
-function standsIn(statement: string, name: string): boolean {
+export function standsIn(statement: string, name: string): boolean {
   const text = uniqueKey(statement);
   const wanted = uniqueKey(name);
+  // An empty needle is found at every place, the end included, again and again.
+  if (wanted === "") return false;
   const words = [...text.matchAll(WORDS_OF)].map((word) => ({ from: word.index, to: word.index + word[0].length }));
   for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + 1)) {
     const end = at + wanted.length;
@@ -138,7 +131,9 @@ function aboutOf(row: VersionRow, refs: readonly string[], names: EntityNames): 
     return names.bearing(name) <= 1 && said(name) ? [] : [name];
   };
   const relations = z.array(Relation).parse(JSON.parse(row.relations)).flatMap(({ name, ref }) => {
-    if (ref === null || parseEntityRef(ref) === null) return ofName(name);
+    if (ref === null) return ofName(name);
+    // A reader gets the ref: a number of the asker's, an IBAN, or an entity spelt so that nothing resolves it.
+    if (parseEntityRef(ref) === null) return [undefined];
     // A reader gets the relation's own name beside the ref, so one that is not the entity's is shown as well.
     const same = uniqueKey(names.of(ref)?.name ?? "") === uniqueKey(name);
     return same ? ofEntity(ref) : [...ofEntity(ref), ...ofName(name)];
@@ -159,12 +154,21 @@ const SPEAKER_CHARS = 200;
 
 export type ConfirmsReader = (ruleId: string, version: number) => Confirms | null;
 
+/** Whether the policy's payment check finds something in these texts; handed in, since this layer reads no policy. */
+export type PaymentCheck = (texts: readonly ScanText[]) => boolean;
+
+/** The texts a reader or the search gets and a front end does not (`VERSION_FATES`), also of reading fields only partly there. */
+function unseenTexts(row: Pick<StoredRow, "keywords" | "reading">): ScanText[] {
+  const keywords = (JSON.parse(row.keywords) as string[]).map((text) => ({ field: "keywords", text }));
+  return [...keywords, ...readingTexts(readStoredReading(row.reading))];
+}
+
 /**
  * Reads what a yes to one version confirms; `null` where a front end cannot show all of it. One reader serves a list: it
  * holds the scope's entity names and the segments of each source it met. Fail closed: what `Confirms` does not admit (a
  * name nobody may see, a sixth one, one that is too long) is not shown shortened, it goes to the page.
  */
-export function confirmsReader(db: Db, zone: string): ConfirmsReader {
+export function confirmsReader(db: Db, zone: string, namesPayment: PaymentCheck): ConfirmsReader {
   const names = entityNames(db);
   const label: LabelOf = (ref) => names.of(ref)?.label;
   const segments = segmentReader(db);
@@ -172,6 +176,8 @@ export function confirmsReader(db: Db, zone: string): ConfirmsReader {
   /** The speaker to show; undefined where the source names another one at the quote. */
   const speakerOf = (row: VersionRow): string | null | undefined => {
     if (row.speaker === null) return null;
+    // An attachment has no speaker (`segmentsOf`): what a document says is not the word of who forwarded it.
+    if (row.source_kind === "mail" && quoteFromAttachment(db, row.source_id, row.quote)) return undefined;
     const stored = segments(row.source_id);
     if (stored.length > 0) {
       const window = row.source_kind === "jamie" ? (jamieWindows(stored)(row.timestamp_s ?? 0)?.core ?? []) : stored;
@@ -183,14 +189,15 @@ export function confirmsReader(db: Db, zone: string): ConfirmsReader {
   return (ruleId, version) => {
     const row = db
       .prepare(
-        `SELECT v.kind, v.statement, v.source_id, v.quote, v.timestamp_s, v.source_link, v.said_at, v.speaker, v.relations, v.valid_from,
-                v.valid_until, v.expires_on, v.details, s.kind AS source_kind, s.sender, s.feeder
+        `SELECT v.*, s.kind AS source_kind, s.sender, s.feeder
            FROM rule_version v JOIN current_source s ON s.id = v.source_id WHERE v.rule_id = ? AND v.version = ?`,
       )
       .get(ruleId, version) as VersionRow | undefined;
     if (row?.valid_until !== null) return null;
     // The caller of a mediated source stated its sender, date and speakers; nothing here could tell them from fetched ones.
     if (isMediated({ kind: row.source_kind, feeder: row.feeder }) || !isLinkOfSource(db, row)) return null;
+    if (!isDayOfSource(db, row, segments(row.source_id), zone)) return null;
+    if (namesPayment(unseenTexts(row))) return null;
     const kind = TELL[row.kind]?.(row.details === null ? null : JSON.parse(row.details), label, zone) ?? null;
     if (kind === null) return null;
     const usual = row.valid_from === dayInZone(new Date(row.said_at), zone) || row.valid_from === kind.day;
@@ -214,6 +221,28 @@ function isLinkOfSource(db: Db, row: Pick<VersionRow, "source_id" | "source_link
       .prepare("SELECT 1 FROM source WHERE id = @id AND link = @link UNION ALL SELECT 1 FROM source_version WHERE source_id = @id AND link = @link LIMIT 1")
       .get({ id: row.source_id, link: row.source_link }) !== undefined
   );
+}
+
+/**
+ * Whether `said_at` falls on the day of the place quoted, by the date of any version of the source: else an old mail would
+ * come back as said today. A meeting's place is the second the version names, which the quote check bound to the quote; in
+ * a chat the quote may stand twice, so it is looked for on that day. A `manual` source has no date of its own.
+ */
+function isDayOfSource(db: Db, row: VersionRow, segments: readonly SpokenSegment[], zone: string): boolean {
+  if (row.source_kind === "manual") return true;
+  const dates = db.prepare("SELECT occurred_at FROM source WHERE id = @id UNION SELECT occurred_at FROM source_version WHERE source_id = @id").pluck().all({ id: row.source_id }) as string[];
+  const day = dayInZone(new Date(row.said_at), zone);
+  return dates.some((date) => {
+    const dayAfter = (seconds: number): string => dayInZone(new Date(Date.parse(date) + seconds * 1000), zone);
+    if (row.timestamp_s !== null) return dayAfter(row.timestamp_s) === day;
+    if (dayAfter(0) === day && segments.every((s) => s.start_s === 0)) return true;
+    const from = segments.findIndex((s) => dayAfter(s.start_s) === day);
+    if (from < 0) return false;
+    const rest = segments.slice(from);
+    const first = quoteSpan(rest, row.quote)?.first;
+    const place = rest.find((s) => s.n === first);
+    return place !== undefined && dayAfter(place.start_s) === day;
+  });
 }
 
 function segmentReader(db: Db): (sourceId: string) => readonly SpokenSegment[] {

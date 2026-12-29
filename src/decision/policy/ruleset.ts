@@ -34,7 +34,7 @@ import {
   URL_SCHEME_LETTER,
   URL_USERINFO,
 } from "../../security/secret-patterns.js";
-import { joinSpacedLetters, matchesOf, SCAN_MAX_CHARS, SPACE_RUN, SPACED_LETTERS, stickyAt } from "../../text/scan.js";
+import { COMBINING_MARK, joinSpacedLetters, matchesOf, NON_ASCII_DIGIT, SCAN_MAX_CHARS, SPACE_RUN, SPACED_LETTERS, stickyAt } from "../../text/scan.js";
 import {
   CONFUSABLES,
   CONFUSABLE_SCRIPTS,
@@ -50,7 +50,7 @@ import {
   UMLAUTS,
 } from "../../text/skeleton.js";
 
-export { joinSpacedLetters, matchesOf, SCAN_MAX_CHARS, stickyAt };
+export { COMBINING_MARK, joinSpacedLetters, matchesOf, NON_ASCII_DIGIT, SCAN_MAX_CHARS, stickyAt };
 export { CONFUSABLES, CONFUSABLE_SCRIPTS, DEFAULT_IGNORABLE, foldLatin, foldLatinAlt, LATIN_ALT_FOLDS, LATIN_FOLDS, LOOKALIKE_SCRIPT_LETTER, MARK, skeleton, SKELETON_STEPS, UMLAUTS };
 
 /** A letter the skeleton left outside ASCII: no Latin base, so the doubt `foreign-letter` (§5.1). */
@@ -93,8 +93,6 @@ export const NEAR_DOUBTS: readonly string[] = ["digit-run", "amount-words", FORE
 
 /** A word for the script doubts: a run of letters, marks and digits (§5.1). */
 export const SCRIPT_WORD = /[\p{L}\p{M}\p{N}]+/gu;
-/** A combining mark NFKC left on a letter or digit: the doubt `combining-mark` (§5.1). */
-export const COMBINING_MARK = /[\p{L}\p{N}]\p{M}/u;
 
 /**
  * §5.1 keyword normalizer: the skeleton (which already turned `ä→ae ö→oe ü→ue ß→ss`), lowercase,
@@ -269,11 +267,6 @@ export const SENSITIVE_IGNORED_PATTERNS: readonly ClassPatternId[] = ["pd-email"
  */
 export const PD_EMAIL_LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
 export const PD_EMAIL_DOMAIN = /[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+/y;
-/**
- * A decimal digit that is not ASCII after NFKC (Arabic-Indic, Devanagari …): the shape patterns
- * only read ASCII digits, so such a text is the doubt `non-ascii-digits` (§5.1).
- */
-export const NON_ASCII_DIGIT = /(?![0-9])\p{Nd}/u;
 export const PD_PHONE = /\+?\d[\d ()/.-]{6,}\d/;
 export const PD_PHONE_MIN_DIGITS = 8;
 /**

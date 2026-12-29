@@ -84,8 +84,8 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 | `src/domain/` | `schemas.ts` (shared Zod), `ids.ts` (ids, refs, scope from id), `time.ts` (zone, today, age), `sources.ts`, `source-origin.ts` (`isMediated`, a leaf, D494), `quote-check.ts`, `proposals.ts` (only writer of `status='proposed'`), `rules.ts` (read paths, visibility), `provenance.ts` | db, config, search |
 | `src/decision/` | `decide.ts` — the person path, only writer of `rejected` and `rejected_fts`; `rejected-similar.ts`; `policy/**` — the policy path (approval-modes.md §14): `intake.ts`, `classify.ts`, `resolve.ts`, `sender.ts`, `ruleset.ts`, `adopt.ts`, `retract.ts`, `source-refresh.ts` (feeders.md §13). Together the only writers of `confirmed`/`superseded` and of `decision` rows | db, domain, search, config; `policy/**` also security |
 | `src/search/` | `schemas.ts` (search request/response), `stage-a.ts` (wires the lexical module), `lexical/` (the stage a module, `docs/search/lexical.md`), `stage.ts` (`SearchStage`), `filter.ts`, `duplicates.ts` (duplicate lookup of proposals, approval and decision), `graph-links.ts` (counted links), `bundle.ts`, `line.ts`, `excerpt.ts`, `search.ts`, `feedback.ts`; `rows.ts`, `terms.ts`, `variants.ts`, `fts-query.ts`, `stopwords.ts` are the single-index helpers | db, domain/schemas, domain/ids, domain/time, graph (read) |
-| `src/text/` | `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset since `r9`, now `r11`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
-| `src/security/` | `untrusted.ts` (units, boundary, escaping), `model-output.ts` (model-facing rendering of results, `untrusted` markers), `injection-signals.ts` (warning signals, never a gate) | domain/ids, graph/ids |
+| `src/text/` | `scan.ts`: how the scans of foreign text read it (`stickyAt`, `matchesOf`, `joinSpacedLetters`, the mark and digit doubts), hashed through the ruleset; imports nothing. `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset since `r9`, now `r11`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
+| `src/security/` | `untrusted.ts` (units, boundary, escaping), `model-output.ts` (model-facing rendering of results, `untrusted` markers), `injection-signals.ts` (warning signals, never a gate), `secrets.ts` (`findSecrets`, the credential scan; imports `secret-patterns.ts`, `text/scan.ts`, `text/skeleton.ts`), `secret-patterns.ts` (its patterns, hashed through the ruleset; imports `text/scan.ts`) | domain/ids, graph/ids, text |
 | `src/backup/`, `src/export/` | `run.ts` (backup run, 11.1), `probe.ts` (restore probe, 11.2), `verify.ts`, `restore.ts`, `fetch.ts`, `compare.ts`, `inspect.ts`, `runner.ts`, `directory.ts` (checked target directories, `writeNew`, `tempPath`), `snapshot.ts`, `snapshot-worker.ts` (consistent SQLite snapshot), `schemas.ts` (`RunAnswer`, `ProbeAnswer`, `Check`) (backup run, probe, verify and restore, section 11); `export.ts`, `format.ts`, `tar.ts` (section 4.4) | config, db, domain (`export` only: db, domain) |
 | `src/auth/` | `access-jwt.ts`, `credentials.ts`, `digest.ts`, `session.ts` (dev session), `service-bearer.ts`, `identity.ts`, `delegate-proof.ts` (the signed proof of a front end), `delegate.ts` (the person it names, D500), `scope-check.ts` (pipeline), `csrf.ts`, `challenge.ts` (WWW-Authenticate) | config, db |
 | `src/http/` | `app.ts` (`createApp(deps)`), `errors.ts` (`ApiError`, codes, `onError`), `routes/*.ts`; `routes/mcp.ts` is the only file that imports `src/mcp/server.ts` | all except mcp |
@@ -11478,12 +11478,25 @@ const Confirms = z.discriminatedUnion("kind", [
 Entities (`src/trust/entity-names.ts`) appear under today's name, with their path while another entity bears the same
 one; a merged one counts as what it went into, an archived one as before. `confirms` is null, so only the page decides,
 where a front end cannot show all: a `resolution`; `key` or `value` set; a mediated source (`isMediated`); a `source_link`
-that no version of the source had; a `speaker` other than the one the source names at the quote, if it has segments;
-`valid_until` set; a commitment or question no longer open; more than five names in a list or one over 200 characters; an
-entity that is missing or erased, or whose name or path holds a credential, an instruction, a look-alike word, no letter
-or digit, or the path's own `›`. Not shown on purpose: `keywords`, `reading`, `timestamp_s`, the kind and the outside id
-of a relation, `self_stated`, and links that waited for the statement, which pass their own check. Every kind has an
-entry in `TELL`; a new kind, or a new field of one, does not compile without a decision.
+that no version of the source had; a `speaker` other than the one the source names at the quote, if it has segments, or
+any for a quote that stands only in an attachment; a `said_at` on another day (zone) than the place quoted, or than the
+source where it has no segments, by the date of every version of the source (a `manual` one has none); a relation whose
+`ref` is not the ref of an entity, also one misspelt: a reader gets it, and it may be a customer or account number;
+`keywords` or `reading` in which the policy's payment check finds something (`namesPayment`); `valid_until` set; a
+commitment or question no longer open, or a commitment handed off (`handoff`); more than five names in a list or one over
+200 characters; an entity that is missing or erased; a name that cannot be shown for certain: another entity of the same
+name with the same path, an erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a
+combining mark left on a letter, digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an
+instruction or a look-alike word.
+
+**No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the segments, and
+every field of a relation and of the details of each kind stands there once as shown, sent to the page or not shown on
+purpose, with the reason. A new kind or field does not compile without an entry, a new column fails
+`test/trust/told-fields.test.ts`, which also holds each entry against what the rule does. Not shown on purpose are among
+them `keywords` and `reading` without payment data, `timestamp_s`, `self_stated` and the kind of a relation, a filter of
+the search: one lower-case word of at most 30 characters, from `graph.relation_kinds` except in what the extraction files,
+which nothing holds against that list; and, outside the version, links that waited for the statement, which pass
+their own check.
 
 **Decidable here** is one rule for reading and answering (`answerabilityOf`, `src/trust/answerable.ts`), in code and not in
 the configuration (invariant 12): the front end shows all that counts. Only the page decides what the default view holds,

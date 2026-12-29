@@ -1,9 +1,14 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { ENTRY_KINDS } from "../../src/contracts/kinds.js";
+import { recentAsks } from "../../src/approval/ask-queries.js";
+import { ENTRY_KINDS, ExtractedEntry } from "../../src/contracts/kinds.js";
 import type { Db } from "../../src/db/connection.js";
+import { readSourceVersion } from "../../src/domain/source-read.js";
+import { prepareProposal } from "../../src/extraction/proposals.js";
+import { segmentsOf } from "../../src/extraction/segments.js";
 import { AsksOut, type AskItem } from "../../src/http/routes/asks.js";
 import { confirmsReader, TELL, type KindTable } from "../../src/trust/confirms.js";
 import { seedEntity } from "../graph/support.js";
+import { within } from "../helpers/within.js";
 import { insert, jamieSource, version } from "../support/db.js";
 import { tombstone, type Row } from "../support/redaction.js";
 import { ask, asksApp, closeAsks, idOf, propose, refOf, type AsksFixture } from "./asks-fixture.js";
@@ -52,6 +57,19 @@ const segment = (db: Db, n: number, speaker: string | null, text: string, startS
   insert(db, "source_segment", { source_id: "jamie:m1", n, start_s: startS, speaker, text });
 };
 const QUOTE = "bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen";
+
+const IBAN = "DE89 3704 0044 0532 0130 00";
+/** A mail as the source of the statement. */
+function mail(db: Db, more: Row = {}): Row {
+  insert(db, "source", jamieSource({ id: "mail:<one@example.org>", kind: "mail", sender: "bo@example.org", excerpt: QUOTE, ...more }));
+  return { source_id: "mail:<one@example.org>", timestamp_s: null };
+}
+/** A chat day from 21:00 in Berlin on, a segment every 75 minutes: the third stands after midnight. */
+function chat(db: Db, texts: readonly string[]): Row {
+  insert(db, "source", jamieSource({ id: "chat:one:1", kind: "chat", occurred_at: "2026-03-12T20:00:00Z" }));
+  texts.forEach((text, i) => insert(db, "source_segment", { source_id: "chat:one:1", n: i + 1, start_s: i * 5400, speaker: "Eva Muster", text }));
+  return { source_id: "chat:one:1", timestamp_s: null };
+}
 
 /** A new version of the entity as an agent writes it. */
 function change(db: Db, ref: string, fields: Row, how: Row = { change: "update", channel: "mcp" }): void {
@@ -106,9 +124,12 @@ describe("what a yes confirms is shown", () => {
   });
 
   it("G4: the first day counts in the zone of the instance, and only another one is shown", async () => {
-    const late = { said_at: "2026-03-12T23:30:00Z" };
-    expect(await confirmsOf(() => ({ ...late, valid_from: "2026-03-13" }))).toMatchObject({ valid_from: null });
-    expect(await confirmsOf(() => ({ ...late, valid_from: "2026-03-12" }))).toMatchObject({ valid_from: "2026-03-12" });
+    const late = (db: Db): Row => {
+      insert(db, "source", jamieSource({ id: "jamie:late", occurred_at: "2026-03-12T23:28:00Z" }));
+      return { source_id: "jamie:late", said_at: "2026-03-12T23:30:00Z" };
+    };
+    expect(await confirmsOf((db) => ({ ...late(db), valid_from: "2026-03-13" }))).toMatchObject({ valid_from: null });
+    expect(await confirmsOf((db) => ({ ...late(db), valid_from: "2026-03-12" }))).toMatchObject({ valid_from: "2026-03-12" });
     expect(await confirmsOf(() => ({ expires_on: "2026-12-31" }))).toMatchObject({ valid_from: null, expires_on: "2026-12-31" });
   });
 
@@ -230,6 +251,21 @@ describe("G3: only the approval page decides what a front end cannot show in ful
     ["a promise already kept", (db) => commitment(person(db, "Bo Beispiel"), { state: "done" })],
     ["a promise handed off", (db) => ({ kind: "commitment", details: JSON.stringify({ debtor: person(db, "Bo Beispiel"), creditor: null, due: "none", due_basis: "stated", state: "open", handoff: { system: "tasks", ref: "7" } }) })],
     ["a question already dropped", () => question({ state: "dropped" })],
+    ["G10: a number of the asker's on a relation the statement names", (db) => (person(db, "Nord"), { statement: "Nord meldet sich zum Angebot.", relations: relations({ name: "Nord", ref: "K-4711" }) })],
+    ["G10: an account on a relation the statement names", () => ({ statement: "Nord meldet sich zum Angebot.", relations: relations({ name: "Nord", ref: IBAN }) })],
+    ["G10: an entity spelt without its prefix", (db) => ({ statement: "Nord meldet sich zum Angebot.", relations: relations({ name: "Nord", ref: person(db, "Nord").slice(7) }) })],
+    ["G10: an entity spelt with something after it", (db) => ({ statement: "Nord meldet sich zum Angebot.", relations: relations({ name: "Nord", ref: `${person(db, "Nord")}/` }) })],
+    ["G11: an account only in the keywords", () => ({ keywords: JSON.stringify(["angebot", IBAN]) })],
+    ["G11: an account only in the reading fields", () => ({ reading: JSON.stringify({ context: { value: `Das Geld geht an ${IBAN}`, origin: "extractor" }, questions: null, applies_when: null }) })],
+    ["G11: a mail of 2019 filed as said today", (db) => ({ ...mail(db, { occurred_at: "2019-03-12T09:00:00Z" }), said_at: "2026-11-05T12:00:00Z", valid_from: "2026-11-05" })],
+    ["G11: a meeting filed as said on another day", () => ({ said_at: "2026-03-13T09:02:00Z", valid_from: "2026-03-13" })],
+    ["G11: a chat filed as said after midnight, quoted before it", (db) => ({ ...chat(db, ["Guten Abend zusammen.", QUOTE, "Gute Nacht."]), said_at: "2026-03-12T23:30:00Z" })],
+    ["a speaker for words out of an attachment", (db) => {
+      const fields = mail(db, { excerpt: "Siehe Anhang, viele Grüße" });
+      insert(db, "source_attachment", { source_id: fields.source_id ?? null, n: 1, filename: "brief.pdf", media_type: "application/pdf", size: 3, external: null, text: `Sehr geehrte Damen,\n${QUOTE}`, text_origin: "ocr" });
+      return { ...fields, speaker: "bo@example.org" };
+    }],
+    ["G12: a relation whose name compares as nothing", () => ({ relations: relations({ name: "\uFF9E  " }) })],
     ["an entity the scope does not have", () => commitment("entity/acme-e0099")],
     ["a path over 200 characters", (db) => {
       person(db, "Nord");
@@ -246,9 +282,71 @@ describe("G3: only the approval page decides what a front end cannot show in ful
     const ended = { rule_id: idOf(1), relations: "[]", status: "superseded", valid_until: "2026-12-31" };
     insert(t.db, "rule_version", version({ ...ended, version: 2, status: "confirmed", valid_until: null, reason: "confirmed", changed_by: "person:1" }));
     insert(t.db, "rule_version", version({ ...ended, version: 3, reason: "revoked", changed_by: "person:1" }));
-    const read = confirmsReader(t.db, "Europe/Berlin");
+    const read = confirmsReader(t.db, "Europe/Berlin", () => false);
     expect(read(idOf(1), 2)).toEqual({ ...NONE, kind: "rule" });
     expect(read(idOf(1), 3)).toBeNull();
+  });
+});
+
+describe("G10 to G12: what stays answerable beside it", () => {
+  it.each(["yes", "no"] as const)("G10: a relation without a ref, or with that of an entity, is answered with %s", async (answer) => {
+    for (const ref of [undefined, "entity"]) {
+      const { t, id } = await asked((db) => ({ relations: relations({ name: "Nord", ...(ref === undefined ? {} : { ref: person(db, "Nord") }) }) }), "Nord meldet sich zum Angebot.");
+      expect(await item(t)).toMatchObject({ confirms: { about: [] }, decidable: true });
+      expect((await t.answer(id, refOf(1), answer)).status).toBe(200);
+    }
+  });
+
+  it("G11: a place on its own day, also after midnight, twice quoted, or by the date of an earlier version", async () => {
+    const before = await confirmsOf((db) => ({ ...chat(db, ["Guten Abend zusammen.", QUOTE, "Gute Nacht."]), said_at: "2026-03-12T21:30:00Z" }));
+    expect(before).toMatchObject({ kind: "rule", valid_from: null });
+    const after = await confirmsOf((db) => ({ ...chat(db, ["Guten Abend zusammen.", QUOTE, `Wie gesagt, ${QUOTE}`]), said_at: "2026-03-12T23:00:00Z", valid_from: "2026-03-13" }));
+    expect(after).toMatchObject({ kind: "rule", valid_from: null });
+    const moved = (day: string) => confirmsOf((db) => {
+      const fields = { ...mail(db), said_at: `${day}T09:02:00Z`, valid_from: day };
+      insert(db, "source_version", { source_id: "mail:<one@example.org>", version: 2, title: "Weekly", occurred_at: "2026-03-20T09:00:00Z", sender: "bo@example.org", link: null, excerpt: QUOTE, fulltext_sha256: "c".repeat(64), changes: '["occurred_at"]', fetched_at: AT, feeder: "service:1" });
+      return fields;
+    });
+    for (const day of ["2026-03-12", "2026-03-20"]) expect(await moved(day), day).toMatchObject({ kind: "rule", valid_from: null });
+    expect(await moved("2026-03-16")).toBeNull();
+  });
+
+  it("G11: a statement of one's own has no date to compare with", async () => {
+    expect(await confirmsOf((db) => {
+      insert(db, "source", { ...jamieSource({ id: "manual:agent:1", kind: "manual" }), title: null, occurred_at: null, fulltext_sha256: null });
+      return { source_id: "manual:agent:1", timestamp_s: null, said_at: "2026-10-01T10:00:00Z", valid_from: "2026-10-01" };
+    })).toMatchObject({ kind: "rule", valid_from: null });
+  });
+
+  it("G11: nothing the extraction files is ever refused for its day", async () => {
+    const t = await asksApp();
+    const texts = Array.from({ length: 24 }, (_, i) => (i % 3 === 0 ? `Punkt ${String(i)}: ${QUOTE}` : `${QUOTE} (${String(i)})`));
+    for (const [id, kind, step] of [["jamie:long", "jamie", 1800], ["chat:one:1", "chat", 1800], ["mail:<one@example.org>", "mail", 0]] as const) {
+      insert(t.db, "source", jamieSource({ id, kind, occurred_at: "2026-03-12T19:10:00Z", sender: null, excerpt: kind === "mail" ? texts.join("\n\n") : null }));
+      if (kind !== "mail") texts.forEach((text, i) => insert(t.db, "source_segment", { source_id: id, n: i + 1, start_s: i * step, speaker: "Eva Muster", text }));
+    }
+    const read = confirmsReader(t.db, "Europe/Berlin", () => false);
+    let seq = 0;
+    for (const id of ["jamie:long", "chat:one:1", "mail:<one@example.org>"]) {
+      const version = readSourceVersion(t.db, id, 1);
+      if (version === undefined) throw new Error(id);
+      const segments = segmentsOf(version);
+      expect(segments).toHaveLength(texts.length);
+      for (const { n } of segments) {
+        const entry = ExtractedEntry.parse({ kind: "note", details: null, statement: "Wir melden uns zum Angebot.", segment: n, quote: QUOTE, relations: [], keywords: [], valid_from: null, valid_until: null, supersedes: null, corroborates: [], answers: [], motivated_by: [], fulfils: [], reading: { context: "Bestellungen von Haken", questions: [{ lang: "de", text: "Wie lange?" }, { lang: "en", text: "How long?" }], applies_when: "Bei jeder Bestellung" } });
+        const made = prepareProposal({ scope: "acme", version, segments, zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1 }, new Map());
+        if (!made.ok) throw new Error(made.code);
+        const { body, source } = made.proposal;
+        propose(t.db, ++seq, { fields: { kind: body.kind, statement: body.statement, source_id: source.id, quote: source.quote, timestamp_s: id.startsWith("jamie:") ? (source.timestamp_s ?? null) : null, said_at: body.said_at, speaker: body.speaker, valid_from: body.valid_from, relations: "[]" } });
+        expect(read(idOf(seq), 1), `${id} segment ${String(n)}`).toMatchObject({ kind: "note", valid_from: null });
+      }
+    }
+  });
+
+  it("G12: the list ends, whatever a relation is called", async () => {
+    const { t } = await asked(() => ({ relations: relations({ name: "\uFF9E  " }) }));
+    const { asks } = within(5000, () => recentAsks(t.db, 5, { zone: "Europe/Berlin" }));
+    expect(asks).toMatchObject([{ confirms: null, answerable: false }]);
   });
 });
 
@@ -334,6 +432,10 @@ describe("G7: a name nobody has checked is not delivered", () => {
     ["a word with a letter that folds to its look-alike", "Nоrd Handel"], // a Cyrillic о
     ["a word with a letter no table folds", "Nօrd Handel"], // an Armenian օ
     ["a word with a Latin letter that reads as another", "Mıller Bau"], // a dotless ı
+    ["a mark that strikes letters out (U+20E0)", "M\u20E0u\u20E0ster Bau"],
+    ["a mark that rings letters (U+0488)", "Mu\u0488ster Bau"],
+    ["a mark that strikes letters through (U+0336)", "M\u0336u\u0336ster Bau"],
+    ["digits of another script", "Halle \u0664\u0662"],
     ["neither letter nor digit", "–––"],
     ["the sign between the steps of a path", "Kunden › Nord"],
   ];
@@ -352,6 +454,10 @@ describe("G7: a name nobody has checked is not delivered", () => {
       const seen = [(await t.list()).text, (await t.answer(id, refOf(1), "yes")).text, ...t.f.logs].join("\n");
       expect(seen).not.toContain(name);
     }
+  });
+
+  it("everyday accents, composed or not, are no such mark", async () => {
+    for (const name of ["José Müller", "Jose\u0301 Mu\u0308ller", "Čapek Straße", "Nguyễn Bau"]) expect(await confirmsOf((db) => commitment(person(db, name))), name).toMatchObject({ debtor: name });
   });
 
   it("an instruction spread over the steps of a path", async () => {

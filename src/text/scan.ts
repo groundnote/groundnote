@@ -3,6 +3,15 @@
  * what is a table here) and the credential scan (`src/security/secrets.ts`). A leaf.
  */
 
+/** A combining mark NFKC left on a letter or digit: the doubt `combining-mark` (§5.1). */
+export const COMBINING_MARK = /[\p{L}\p{N}]\p{M}/u;
+
+/**
+ * A decimal digit that is not ASCII after NFKC (Arabic-Indic, Devanagari …): the shape patterns
+ * only read ASCII digits, so such a text is the doubt `non-ascii-digits` (§5.1).
+ */
+export const NON_ASCII_DIGIT = /(?![0-9])\p{Nd}/u;
+
 /** Every scanned text is cut here; a longer one adds the doubt `scan-truncated` (§5.1). */
 export const SCAN_MAX_CHARS = 200_000;
 

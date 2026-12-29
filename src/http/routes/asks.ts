@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { recentAsks, type RecentAsk } from "../../approval/ask-queries.js";
+import { frontEndReading, recentAsks, type RecentAsk } from "../../approval/ask-queries.js";
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { answerAsk, type AnswerError } from "../../decision/answer-ask.js";
 import { parseRuleRef, ruleRef } from "../../domain/ids.js";
@@ -95,7 +95,7 @@ export function registerAsks(app: App, deps: RouteDeps): void {
     const access = checkAccess(caller, { operation: "list_asks", scopes: [scope], crossScope: false }, deps);
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
-    const { asks, more } = recentAsks(db, limit, deps.config.zone);
+    const { asks, more } = recentAsks(db, limit, deps.config);
     const items = asks.map((ask) => itemOf(scope, ask, deps.config.public_url));
     logAccess([db], { caller, operation: "list_asks", outcome: 200, crossScope: false, refs: items.map((item) => item.ref), at: deps.now() });
     return c.json({ items, more } satisfies AsksOut, 200);
@@ -122,6 +122,7 @@ export function registerAsks(app: App, deps: RouteDeps): void {
           lexical: searchSettings(deps.config).lexical,
           structure: { approval: deps.config.approval, scope, zone: deps.config.zone, log: deps.log },
           publicUrl: deps.config.public_url,
+          reading: frontEndReading(db, deps.config),
         });
         logAccess([db], { caller, operation: "answer_ask", outcome: outcome.ok ? 200 : outcome.error.status, crossScope: false, refs: outcome.ok ? outcome.answered.refs : [outcome.error.current ?? ref], at });
         return outcome;

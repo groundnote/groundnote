@@ -1,12 +1,13 @@
-import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../config/approval.js";
+import { MANDATORY_EXCEPTIONS, trustGroundsOf, type ApprovalConfig, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
+import { namesPayment } from "../decision/policy/classify.js";
 import { followable, statementSources, twoSourcesNow, type PairReading, type StatementSources } from "../decision/policy/trust-refresh.js";
 import { latestSourceVersion } from "../domain/source-read.js";
 import { dismissedByPerson, operatorSelf } from "../trust/grounds.js";
 import { supportedAt } from "../trust/supported.js";
 import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
 import type { AskerKind, AskOutcome } from "../trust/asks.js";
-import { answerabilityOf, answerReading, type Answerability } from "../trust/answerable.js";
+import { answerabilityOf, answerReading, type AnswerReading, type Answerability } from "../trust/answerable.js";
 import { basisOf, conflictsOf, exceptionsOf as shownExceptionsOf, storedExceptions, trustOf, type HeadStatus } from "../trust/level.js";
 import type { Trust } from "../trust/schemas.js";
 import { DECIDABLE_ASK, undecidableOf, type Undecidable } from "../trust/undecidable.js";
@@ -208,11 +209,21 @@ interface RecentRow {
   link: string | null;
 }
 
+interface Instance {
+  zone: string;
+  approval?: ApprovalConfig | undefined;
+}
+
+/** What the rule for a front end reads, for the list and for the answer alike. */
+export function frontEndReading(db: Db, instance: Instance, keyed?: KeyedReader): AnswerReading {
+  return answerReading(db, instance.zone, (texts) => namesPayment(texts, instance.approval), keyed);
+}
+
 /**
  * The newest open asks a person can still decide, at most `limit`, and whether there are more. Not {@link openAsks}: that
  * one asks the trust grounds, the pairs and the uses of every open ask for the page, which none of these fields needs.
  */
-export function recentAsks(db: Db, limit: number, zone: string): { asks: RecentAsk[]; more: boolean } {
+export function recentAsks(db: Db, limit: number, instance: Instance): { asks: RecentAsk[]; more: boolean } {
   const rows = db
     .prepare(
       `SELECT a.id, a.rule_id, a.reason, a.asked_at, c.version, c.statement, c.quote, c.said_at, s.kind, s.title, s.sender, s.link
@@ -221,7 +232,7 @@ export function recentAsks(db: Db, limit: number, zone: string): { asks: RecentA
     )
     .all(limit + 1) as RecentRow[];
   if (rows.length === 0) return { asks: [], more: false };
-  const reading = answerReading(db, zone, scopeKeyedReader(db));
+  const reading = frontEndReading(db, instance, scopeKeyedReader(db));
   const asks = rows.slice(0, limit).map((row): RecentAsk => ({
     id: row.id,
     ruleId: row.rule_id,
