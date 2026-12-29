@@ -153,6 +153,59 @@ an MCP token is rejected on the approval routes. With feeders, set a **bypass** 
 cannot log in, and the service checks the signature or `clientState` itself ([feeders.md](feeders.md) §8). Dev-token mode with a bearer token is for local
 tests only.
 
+### A front end of your own (`access.delegate`)
+
+People confirm statements on the approval page. If they already work in a front end of yours, `access.delegate` lets it
+read the open asks and pass on the person's answer, and nothing else. Leave the block out if you have no such front end:
+without it no proof is accepted.
+
+```json
+"access": {
+  "team_domain": "https://my-team.cloudflareaccess.com",
+  "aud_mcp": "<audience tag of the MCP application>",
+  "aud_approval": "<audience tag of the approval application>",
+  "aud_api": "<audience tag of the API application>",
+  "delegate": {
+    "aud": "groundnote",
+    "keys": [{ "kty": "EC", "crv": "P-256", "x": "Z1_X7iD2D57gaOVkKrr8BnVG4fe1nLQicD3MTxjN0cM", "y": "kLdWTiUiYFw0Fcj5gLu3k_UqhVpfp31Ejvux3MnICYo" }],
+    "scopes": ["sales"]
+  }
+}
+```
+
+- `aud`: the name a proof must carry, so a proof your front end signs for another service is refused here.
+- `keys`: one or two **public** keys (JWK, EC P-256; `alg`, `use` and `kid` may stay in). The front end keeps the private
+  key. A key with the private part `d`, on another curve or off the curve refuses the start; the message names no key
+  value. To replace a key, add the new one as the second, switch the front end, then remove the old one.
+- `scopes`: the scopes the front end may reach, each one of the top-level `scopes`; any other name refuses the start.
+
+For every request the front end signs one proof and sends it once in the header `x-groundnote-proof`:
+`v2.<payload>.<signature>`, both parts in base64url without padding, the signature ECDSA P-256 with SHA-256 (r and s, 64
+bytes) over the text `v2.<payload>`. The payload is JSON:
+
+| Field | Value |
+|---|---|
+| `aud` | the `aud` configured above |
+| `m`, `p` | method in upper case; path with query exactly as Groundnote receives it |
+| `h` | SHA-256 of the body, base64url; without a body that of the empty body |
+| `sub` | e-mail of the signed-in person |
+| `iat`, `exp` | Unix seconds, at most 60 apart |
+| `jti` | an id never used before, such as a UUID |
+
+A proof counts once. The front end's clock may run at most 5 seconds ahead. Used proofs are kept in memory, at most 1000
+at a time; while that is full, further proofs are refused. After a start Groundnote refuses proofs issued before it or
+within the first 5 seconds after it, because a restart forgets the used ones.
+
+`sub` must hold an active person grant with `decide` in the scope, and the scope must be in the grant and in
+`delegate.scopes`. An address in `agent_emails` and the grants of agents and services are never accepted. A refused proof
+or person always gets the same `401 unauthorized`; the reason is in the log (`access-denied`, channel `delegate`), without
+proof, key or e-mail. Groundnote cannot see how the person signed in at the front end: **whoever controls the front end
+or its private key can answer for every person with `decide` in these scopes.** The block works only in
+`cloudflare-access` mode.
+
+Roll out the image before a configuration with `delegate`: the `access` schema is strict, so an older image refuses the
+key and does not start.
+
 ## Limits
 
 `limits` are in-process token buckets ([architecture.md](architecture.md) §3); every key is optional. Besides the request, decision, login

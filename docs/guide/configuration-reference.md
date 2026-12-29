@@ -54,6 +54,17 @@ keys you choose (a scope name, a status name).
 | `access.aud_api` | string | yes |  | at least 1 character | Audience tag of the Access application in front of the rest of `/v1`; must differ from every other `aud_*`. |
 | `access.aud_mcp_agent` | string | no |  | at least 1 character | Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails` or for a Cloudflare service token with an agent grant (D433), never for anyone else's grant. Needs `agent_emails`; must differ from the other three. |
 | `access.agent_emails` | array of string | no |  | 1 to 20 items | The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`. |
+| `access.delegate` | object | no |  |  | A front end of your own that may read open asks and answer them for the person signed in there, with one signed proof per request; without it no proof is accepted. |
+| `access.delegate.aud` | string | yes |  | at least 1 character | Audience a proof must name, such as `groundnote`; a proof made for another service is refused. |
+| `access.delegate.keys` | array of object | yes |  | 1 to 2 items | Public keys (JWK, EC P-256) a proof may be signed with; a second one only while you replace the first. A private key refuses the start. |
+| `access.delegate.keys[].kty` | string | yes |  | `"EC"` | Key type; only `EC`. |
+| `access.delegate.keys[].crv` | string | yes |  | `"P-256"` | Curve; only `P-256`. |
+| `access.delegate.keys[].x` | string | yes |  | pattern `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$` | The point's x coordinate, base64url. |
+| `access.delegate.keys[].y` | string | yes |  | pattern `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$` | The point's y coordinate, base64url. |
+| `access.delegate.keys[].alg` | string | no |  | `"ES256"` | Algorithm the key is meant for, if the file names one. |
+| `access.delegate.keys[].use` | string | no |  | `"sig"` | Use the key is meant for, if the file names one. |
+| `access.delegate.keys[].kid` | string | no |  | at least 1 character | Your own name for the key; Groundnote does not read it. |
+| `access.delegate.scopes` | array of string | yes |  | at least 1 item, each: pattern `^[a-z][a-z0-9-]{1,39}$` | Scopes the front end may reach; a person reaches one only if their own grant names it too. Each must be one of `scopes`. |
 
 ## search
 

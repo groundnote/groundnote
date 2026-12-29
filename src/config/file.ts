@@ -4,6 +4,7 @@ import { z } from "zod";
 import { GraphConfig } from "../graph/config.js";
 import { ApprovalConfig, checkApproval } from "./approval.js";
 import { CHANNELS } from "./channels.js";
+import { checkDelegate, DelegateConfig } from "./delegate.js";
 import { StartupError } from "./errors.js";
 import { checkFeeders, FeedersConfig } from "./feeders.js";
 import { LexicalConfig } from "./lexical.js";
@@ -50,6 +51,9 @@ const Access = z
       error: "must not repeat an address",
     }).optional().meta({
       description: "The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`.",
+    }),
+    delegate: DelegateConfig.optional().meta({
+      description: "A front end of your own that may read open asks and answer them for the person signed in there, with one signed proof per request; without it no proof is accepted.",
     }),
   })
   .strict()
@@ -341,7 +345,8 @@ export const ConfigFile = z
   .superRefine(checkApproval)
   .superRefine(checkFeeders)
   .superRefine(checkMemory)
-  .superRefine(checkSealed);
+  .superRefine(checkSealed)
+  .superRefine(checkDelegate);
 
 export type Config = z.infer<typeof ConfigFile>;
 export type SemanticConfig = Config["search"]["semantic"];
