@@ -16,7 +16,7 @@ import { startStack, type Stack } from "../../e2e/stack.js";
 import { validConfig } from "../../support/config.js";
 import { insert } from "../../support/db.js";
 import { seedMeeting } from "../extraction/setup.js";
-import { evalDir, searchCases, writeSet } from "../quality/support.js";
+import { captureCase, evalDir, searchCases, writeSet } from "../quality/support.js";
 
 const stacks: Stack[] = [];
 afterEach(async () => {
@@ -95,6 +95,17 @@ describe("the memory routes of the ops socket (docs/memory/extraction.md §6, do
     expect(fingerprint).toMatch(/^[0-9a-f]{64}$/);
     const check = await (await s.ops("/ops/eval/check", { scope: "acme", fingerprint })).json();
     expect(check).toEqual({ green: run.scopes[0]?.outcome === "green" });
+  });
+
+  it("gives the quality run's prompts the relation kinds of the configuration (D501)", async () => {
+    const dir = evalDir();
+    writeSet(dir, "acme", { capture: [captureCase] });
+    const prompts: string[] = [];
+    const probe = { complete: (prompt: { user: string }) => (prompts.push(prompt.user), Promise.resolve({ text: '{"nothing_found": true}', usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } })) };
+    const s = await stack({ env: { GROUNDNOTE_EVAL_DIR: dir }, probe, config: { graph: { relation_kinds: ["hersteller", "lager"] } } });
+    expect((await s.ops("/ops/eval/run", { scope: "acme" })).status).toBe(200);
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]?.split("\n")).toContain("RELATION KINDS hersteller, lager");
   });
 
   it("lists the memory runners in /ops/feeders and the Notion verification token for the operator", async () => {

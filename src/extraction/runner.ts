@@ -171,6 +171,8 @@ export class ModelExtractionProbe implements ExtractionProbe {
   constructor(
     private readonly model: ExtractionModel,
     private readonly maxTokens: TokensPerKind,
+    /** `graph.relation_kinds`, for the prompt and the check (D501). */
+    private readonly relationKinds: readonly string[],
   ) {}
 
   async extract(pack: ContextPack): Promise<{ outcome: ExtractionOutcome; entries: readonly ExtractedEntry[] }> {
@@ -183,9 +185,10 @@ export class ModelExtractionProbe implements ExtractionProbe {
       participants: pack.participants.map((p) => ({ n: p.n, entity: p.entity })),
       traitKeys: pack.trait_keys,
       entityTypes: pack.entity_types,
+      relationKinds: this.relationKinds,
       kinds: pack.kinds,
     };
-    let prompt = renderPrompt(pack);
+    let prompt = renderPrompt(pack, this.relationKinds);
     let issues: string[] = [];
     for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
       const answer = await this.model.complete(prompt, { maxTokens: this.maxTokens[kind], schema: outputSchema() });
@@ -195,7 +198,7 @@ export class ModelExtractionProbe implements ExtractionProbe {
         return { outcome: entries.length === 0 ? { state: "empty" } : { state: "done", entries: entries.length }, entries };
       }
       issues = checked.issues;
-      prompt = withRemedy(renderPrompt(pack), remedyOf(issues));
+      prompt = withRemedy(renderPrompt(pack, this.relationKinds), remedyOf(issues));
     }
     return { outcome: { state: "rejected_output", issues: issues.slice(0, 50) }, entries: [] };
   }

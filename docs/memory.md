@@ -55,8 +55,8 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Trigger.** A feeder, a connector or `POST /v1/sources` that stores a source or source version creates the
   `extraction_job` in the same write. A changed `profileHash()` means a new job for every source version it covers,
   except where the new prompt version names the old one as superseded without re-extraction (`p4` supersedes `p3`,
-  D436; `p5` supersedes `p4` and `p3`, D476): a result of the superseded hash stays the result of its
-  version, an open job moves to the new hash, a failed one, and a secret rejection of another ruleset, waits for the operator's `extraction backfill` (D476),
+  D436; `p5` supersedes `p4` and `p3`, D476; `p6` supersedes all three, D501): a result of the superseded
+  hash stays the result of its version, an open job moves to the new hash, a failed one, and a secret rejection of another ruleset, waits for the operator's `extraction backfill` (D476),
   whose answer counts those secret rejections in `secret_requeued` (D485).
 - **What it leaves out.** Prompt `p5` (D476) leaves out advertising and what is worthless within days (balance, test
   message, a link valid for hours, boilerplate), by the content, never by the sender or the list. A commitment, an
@@ -64,7 +64,8 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
   own contract stay, also in a newsletter or a message to all, and so does a lasting fact worded as current.
 - **Context pack.** Built by code: the framed source (invariant 11), participants with their resolved entities (§4), up to
   `MAX_CANDIDATES` entries from search a+b over the source text, from version 2 the entries of this source and the changed
-  segments, and the scope's `trait_keys`. A long source is cut into overlapping windows; a quote is checked inside its window.
+  segments, and the scope's `trait_keys`. The prompt also names `graph.relation_kinds`, which is no field of the pack
+  (D501). A long source is cut into overlapping windows; a quote is checked inside its window.
   A mail's attachments with wording (`text-layer`, `ocr`) follow its paragraphs as segments without speaker, each read
   whole (D414, D436). The windows of a mail are cut per part, mail text and each attachment apart, and an attachment
   window carries the sender and the start of the mail text as `mail_context`, not to be cited.
@@ -77,6 +78,7 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Trigger.** The writer of a source version calls `SourceVersionListener.stored` in its own transaction, so version and job
   exist together: around `storeAndRefresh` in `src/feeders/ingest.ts` and `src/http/routes/sources.ts`. `ExtractionProbe` runs one pack without proposing, for capture cases.
 - **Checks in code.** The quote check (invariant 3, `422 quote-not-found`), the schema per kind, refs only from the pack,
+  relations only of a kind in `graph.relation_kinds` (another falls away alone, counted as `relations_dropped`, D501),
   duplicates over `(source_id, normalized quote, kind)`. Above `MAX_ENTRIES_PER_SOURCE` the mandatory exception `volume`
   applies; above `MAX_ENTRIES_HARD` the output is refused. What passes goes through `ProposalPort` on `intake()` and the scope's mode.
 - **Runners.** One job interface, two runners, checked alike. `external` (the default) runs outside the service with the new

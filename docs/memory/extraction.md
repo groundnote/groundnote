@@ -319,6 +319,22 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
 - The pack names the scope's entity types (`graph.entity_types`) and the check refuses any other type
   of a new entity with them as remedy (`entity-type-unknown`); before, `organization` for `organisation`
   failed the delivery with a 500.
+- The prompt names the kinds of `graph.relation_kinds` (`RELATION KINDS`, D501). A relation of another kind, also one the
+  schema would refuse by its form (`Acme Ltd`), falls away before the schema check, without a second call: the
+  statement, its quote and its other relations stay. How many fell away from the statements a job filed stands in the
+  outcome as `relations_dropped` and in the log line `extraction-relations-dropped`, without the kind, which is the
+  model's word. What else is wrong with a relation is refused as before.
+- The kinds come from the parsed configuration alone (`[a-z][a-z0-9_]{1,29}`), at least one, without an upper limit:
+  every one is named, since a cut list would have the model leave out an allowed kind. A long list counts in the need of
+  each window, so one that is too long holds the job as `job-limit` without a call.
+- The output schema leaves `kind` free text and does not list the kinds. The API form already carries fixed enums (`kind`
+  of an entry, `lang`), and the provider supports `enum` for strings, but it publishes no limit for the number of values,
+  only that further internal limits hold for the compiled schema (read 2026-12-29); this schema was already refused
+  as too large twice (above). A schema per instance would be compiled anew with every change of the list, and an enum has
+  the model pick a wrong kind where none fits. So the prompt and the check hold the list.
+- An external runner that is not updated yet keeps working (D501): it reads claim and answer with strict schemas, so the
+  kinds are no field of the pack but part of the rendered prompt, which it sends as it came, and the answer of
+  `POST /v1/extraction/jobs/:id/result` leaves `relations_dropped` out.
 - Before the attempt with the remedy the runner logs `extraction-output-retry` with job, attempt and the
   refused issues counted per code. Only known forms pass: `<path>: <code>` (path of `[a-z_]` segments
   with `.` and `[]`, or `(root)`; code `[a-z][a-z0-9_-]*`), optionally followed by a fixed reason
@@ -358,9 +374,12 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   lasting fact worded as current (`aktuell nutzen wir …`) stays, no date is added. Commitments, appointments, decisions,
   rules, offers to someone, invoice amounts with their due date, orders and changes of an own contract always stay, and
   `PREVIOUS ENTRIES` go before the exclusions.
-- The switch to `p5` starts no ended job: the newest superseded job of a version decides (`settledBySuperseded`). Results
-  (`done`, `empty`, `skipped`, `rejected_output`) stay; a failure, and a secret rejection of another ruleset, gets a `p5`
-  job only through `extraction backfill` (`lease-expired` with `--expired`, token limit and estimate with `--cut`). An
+- Prompt `p6` (D501) adds `RELATION KINDS` and the rule to leave out a relation that fits none of them. It supersedes `p5`,
+  `p4` and `p3` without re-extraction, by the rule of the next item.
+- The switch to `p5`, and to `p6` alike, starts no ended job: the newest superseded job of a version decides
+  (`settledBySuperseded`). Results (`done`, `empty`, `skipped`, `rejected_output`) stay; a failure, and a secret rejection of another ruleset, gets a
+  job of the current version only through `extraction backfill` (`lease-expired` with `--expired`, token limit and
+  estimate with `--cut`). An
   open batch of a superseded version runs to its end and delivers under its own hash.
 
 ## Autonomy rate

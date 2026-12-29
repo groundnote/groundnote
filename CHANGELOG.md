@@ -20,6 +20,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- The extraction names the kinds of `graph.relation_kinds` to the model (prompt `p6`) and drops a relation of any other
+  kind when a result comes in. The statement, its quote and its other relations stay, without a second call. Before, a
+  made-up kind was filed as it came, or, if its form was wrong, could cost the source its statements. The outcome counts them
+  (`relations_dropped`), as does the log line `extraction-relations-dropped` (D501). Nothing is extracted again: `p6`
+  supersedes `p5`, `p4` and `p3`. **An external runner need not be updated:** the claim and the answer keep their fields,
+  the kinds come in the prompt and the count stays on the server. `p6` is a new fingerprint of the quality run (D347):
+  where an eval set is set up, run `groundnote eval run` before going live.
 - The limits on open asks (10 per agent, 20 per person, 200 per scope) count only asks a person can still decide. One on
   a replaced, superseded, rejected or erased statement stays on the approval page until dismissed but no longer takes a
   place, so the page can list more than 200.

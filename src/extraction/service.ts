@@ -246,7 +246,7 @@ export class ExtractionService {
       ...w,
       pack: { ...w.pack, candidates: w.pack.candidates.filter(kept), previous: w.pack.previous === null ? null : { ...w.pack.previous, entries: w.pack.previous.entries.filter(kept) } },
     }));
-    const rendered = windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack) }));
+    const rendered = windows.map(({ pack }) => ({ pack, prompt: renderPrompt(pack, this.deps.settings.graph.relation_kinds) }));
     const schema = outputSchema();
     const need = promptNeed(
       rendered.map((w) => w.prompt),
@@ -413,7 +413,11 @@ export class ExtractionService {
     const accepted = proposed.filter((p) => p.outcome === "created" || p.outcome === "waiting" || p.outcome === "duplicate" || p.outcome === "corroborated").length;
     // The links of its proposals that fell away (D416); the log line `proposal-links` names their causes.
     const linksDropped = proposed.reduce((sum, p) => sum + ("linksDropped" in p ? p.linksDropped : 0), 0);
-    const dropped = linksDropped > 0 ? { links_dropped: linksDropped } : {};
+    // Relations of the statements it filed now whose kind is not in `graph.relation_kinds` (D501). The log names the
+    // count alone: the kind is the model's word and may carry text of the source.
+    const relationsDropped = proposed.reduce((sum, p, i) => sum + (p.outcome === "created" || p.outcome === "waiting" ? (entries[i]?.relationsDropped ?? 0) : 0), 0);
+    if (relationsDropped > 0) this.deps.log.warn("extraction-relations-dropped", { scope, job: jobId, relations: relationsDropped });
+    const dropped = { ...(linksDropped > 0 ? { links_dropped: linksDropped } : {}), ...(relationsDropped > 0 ? { relations_dropped: relationsDropped } : {}) };
     if (accepted > 0) return this.ended(d, { state: "done", entries: accepted, ...dropped }, overVolume);
     const codes = [...new Set(proposed.map((p) => ("code" in p ? p.code : p.outcome)))];
     const refusals = codes.map((code) => `entries: refused by intake (${code})`);
@@ -443,6 +447,7 @@ export class ExtractionService {
       participants: JSON.parse(frame.participants) as { n: number; entity: string | null }[],
       traitKeys: traitKeysOf(this.deps.settings.memory, scope),
       entityTypes: this.deps.settings.graph.entity_types,
+      relationKinds: this.deps.settings.graph.relation_kinds,
       kinds,
     };
   }

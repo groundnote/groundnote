@@ -15,6 +15,7 @@ import { ExtractionListener } from "../../../src/extraction/listener.js";
 import { currentProfileHash } from "../../../src/extraction/profile.js";
 import { reservationsUsd } from "../../../src/config/memory/index.js";
 import { ModelExtractionProbe, ModelRunner, type JobSource } from "../../../src/extraction/runner.js";
+import { DEFAULT_RELATION_KINDS } from "../../../src/graph/config.js";
 import { jsonLogger } from "../../../src/log.js";
 import { tombstone } from "../../support/redaction.js";
 import { HttpJobSource } from "../../../src/extraction/http-jobs.js";
@@ -467,9 +468,23 @@ describe("ModelExtractionProbe", () => {
       entries: [commitment({ segment: 1, quote: "schickst du bis Freitag die Preisliste an den Einkauf", details: { debtor: "entity/acme-e0001", creditor: null, due: "none", due_basis: "stated" } })],
       new_entities: [],
     });
-    const probe = new ModelExtractionProbe(new FakeExtractionModel([out]), { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 });
+    const probe = new ModelExtractionProbe(new FakeExtractionModel([out]), { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 }, DEFAULT_RELATION_KINDS);
     const answer = await probe.extract(pack);
     expect(answer.outcome).toEqual({ state: "done", entries: 1 });
+  });
+
+  it("names the instance's relation kinds to the model and drops a relation of another one, as a delivery does (D501)", async () => {
+    const relations = [{ kind: "customer", name: "Einkauf", ref: null }, { kind: "hersteller", name: "Muster", ref: null }];
+    const out = JSON.stringify({
+      nothing_found: false,
+      entries: [commitment({ segment: 1, quote: "schickst du bis Freitag die Preisliste an den Einkauf", details: { debtor: "entity/acme-e0001", creditor: null, due: "none", due_basis: "stated" }, relations })],
+      new_entities: [],
+    });
+    const prompts: string[] = [];
+    const model: ExtractionModel = { complete: (prompt) => (prompts.push(prompt.user), Promise.resolve({ text: prompts.length === 1 ? "kein json" : out, usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } })) };
+    const answer = await new ModelExtractionProbe(model, { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 }, ["hersteller"]).extract(pack);
+    expect(prompts.map((p) => p.split("\n").find((line) => line.startsWith("RELATION KINDS")))).toEqual(["RELATION KINDS hersteller", "RELATION KINDS hersteller"]);
+    expect(answer.entries.map((e) => e.relations)).toEqual([[relations[1]]]);
   });
 
   it("gives the model the output schema", async () => {
@@ -479,21 +494,21 @@ describe("ModelExtractionProbe", () => {
       new_entities: [],
     });
     const model = new SchemaBoundModel(out);
-    expect((await new ModelExtractionProbe(model, { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 }).extract(pack)).outcome).toEqual({ state: "done", entries: 1 });
+    expect((await new ModelExtractionProbe(model, { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 }, DEFAULT_RELATION_KINDS).extract(pack)).outcome).toEqual({ state: "done", entries: 1 });
     expect(model.schemas[0]).toEqual(outputSchema());
   });
 
   it("calls the model with the limit of the pack's kind of source, and refuses a kind without one", async () => {
     const limits: number[] = [];
     const model = { complete: (_: unknown, l: { maxTokens: number }) => (limits.push(l.maxTokens), Promise.resolve({ text: "kein json", usage: { input_tokens: 1, output_tokens: 1, cost_usd: null } })) };
-    const probe = new ModelExtractionProbe(model, { jamie: 4000, mail: 3000, chat: 2000, notion: 1000 });
+    const probe = new ModelExtractionProbe(model, { jamie: 4000, mail: 3000, chat: 2000, notion: 1000 }, DEFAULT_RELATION_KINDS);
     await probe.extract({ ...pack, source: { ...pack.source, kind: "chat" } });
     expect(limits).toEqual([2000, 2000]);
     await expect(probe.extract({ ...pack, source: { ...pack.source, kind: "manual" } })).rejects.toThrow(TypeError);
   });
 
   it("answers rejected_output after the second invalid answer", async () => {
-    const probe = new ModelExtractionProbe(new FakeExtractionModel(["kein json", "auch nicht"]), { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 });
+    const probe = new ModelExtractionProbe(new FakeExtractionModel(["kein json", "auch nicht"]), { jamie: 10_000, mail: 10_000, chat: 10_000, notion: 10_000 }, DEFAULT_RELATION_KINDS);
     expect((await probe.extract(pack)).outcome.state).toBe("rejected_output");
   });
 });
@@ -558,7 +573,7 @@ describe("anthropicModel", () => {
   });
 
   it("caches the rendered system prompt as it is, with no breakpoint in the user part", async () => {
-    const prompt = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack));
+    const prompt = renderPrompt(validFixture("extraction/context-pack", "first-version", ContextPack), DEFAULT_RELATION_KINDS);
     let body: Record<string, unknown> = {};
     const fetchFn = ((_url: string, init: RequestInit) => {
       body = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -676,7 +691,7 @@ describe("the schema of the API runner", () => {
       prompts.push({ system: body.system[0]?.text ?? "", user: body.messages[0]?.content ?? "" });
       return Promise.resolve(new Response(JSON.stringify({ content: [{ type: "text", text: JSON.stringify(answer) }], usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }));
     }) as typeof fetch;
-    const probe = new ModelExtractionProbe(anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } }), { jamie: 1000, mail: 1000, chat: 1000, notion: 1000 });
+    const probe = new ModelExtractionProbe(anthropicModel({ apiKey: "k", model: "m", fetch: fetchFn, price: { input_usd_per_mtok: 1, output_usd_per_mtok: 1 } }), { jamie: 1000, mail: 1000, chat: 1000, notion: 1000 }, DEFAULT_RELATION_KINDS);
     const outcome = (await probe.extract(pack)).outcome;
     expect(outcome.state).toBe("rejected_output");
     expect(outcome.state === "rejected_output" ? outcome.issues.some((i) => i.includes("entries[0].details")) : false).toBe(true);

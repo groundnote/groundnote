@@ -2161,7 +2161,8 @@ rejected or ended. The replaced rule is not reported as a possible duplicate.
 `authority`, `broker`, `system`); `graph.entity_types` gains `partner`, `authority`, `broker`,
 `supplier`, `system`. Writes are checked against the config (`400 validation-failed`, listing the
 allowed values); stored rows and search filters take any well-formed kind, so narrowing the config
-loses nothing.
+loses nothing. The extraction names the kinds to the model and drops a relation of another kind, not its
+statement (D501).
 
 **`scopes` (overrides 9).** `stages` is `{a: "on", b, c}` for that scope, the readiness of `/v1/status`.
 
@@ -11483,8 +11484,9 @@ front end names the sender of the mail, not the author of the document; a `speak
 at the quote, if it has segments; a `said_at` on another day (zone) than the place quoted, or than the source where it
 has no segments, by the date and the segments of the version of the source it was filed from (`rule_source_check`,
 `proposed`; a `manual` source has no date), or a place so far into the source that it has no day; a relation of a `kind`
-outside `graph.relation_kinds`: a reader gets it, nothing holds what the extraction files against that list, and an
-account fits into it; a relation whose `ref` is not the ref of an entity, also one misspelt, or names a version (`@<n>`)
+outside `graph.relation_kinds`: a reader gets it, a statement filed before `p6` (D501) or under another list may carry
+one, and an account fits into it; a relation whose `ref` is not the ref of an entity, also one misspelt, or names a
+version (`@<n>`)
 the entity does not have: a reader gets it, and it may be a customer or account number; `keywords` or `reading` with
 payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`, `pay-account`, `pay-amount` in one text; over all
 of these texts an account cut into pieces, or a place money may go to while any text of the version, also the statement

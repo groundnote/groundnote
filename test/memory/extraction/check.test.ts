@@ -17,6 +17,7 @@ const frame: WindowFrame = {
   ],
   traitKeys: ["contact.preferred_channel"],
   entityTypes: ["organisation", "person"],
+  relationKinds: ["customer", "supplier"],
   kinds: ["commitment", "trait", "rule"],
 };
 
@@ -232,5 +233,48 @@ describe("dedupeAcrossWindows", () => {
 describe("parseOutput", () => {
   it("answers undefined for text that is not JSON", () => {
     expect(parseOutput("{not json")).toBeUndefined();
+  });
+});
+
+/*
+ * D501: a relation of a kind outside `graph.relation_kinds` falls away alone. Refusing the window over it would cost a
+ * second call and, after that, every statement of the source.
+ */
+describe("relations of an unknown kind (D501)", () => {
+  const relation = (kind: unknown, name = "Einkauf"): Record<string, unknown> => ({ kind, name, ref: null });
+
+  it("drops the relation, keeps the statement, its quote and the other relations, and counts what it dropped", () => {
+    const checked = checkWindow(frame, result([commitment({ relations: [relation("customer"), relation("hersteller"), relation("supplier", "Lager"), relation("product")] }), commitment({ kind: "rule", details: null, reading: { ...READING, applies_when: "Bei jeder Preisliste." } })]));
+    if (!checked.ok) throw new Error(checked.issues.join("; "));
+    expect(checked.entries.map((e) => e.entry.relations)).toEqual([[relation("customer"), relation("supplier", "Lager")], []]);
+    expect(checked.entries.map((e) => e.relationsDropped)).toEqual([2, 0]);
+    expect(checked.entries[0]?.entry.quote).toBe(commitment().quote);
+    expect(checked.entries[0]?.entry.statement).toBe(commitment().statement);
+  });
+
+  it.each(["Hersteller GmbH", "Customer", "", "customer ", "constructor", "x".repeat(200)])("drops a kind the schema would refuse the window for, %j", (kind) => {
+    const checked = checkWindow(frame, result([commitment({ relations: [relation(kind), relation("customer")] })]));
+    if (!checked.ok) throw new Error(checked.issues.join("; "));
+    expect(checked.entries[0]?.entry.relations).toEqual([relation("customer")]);
+    expect(checked.entries[0]?.relationsDropped).toBe(1);
+  });
+
+  it("still refuses what is no relation: a kind that is no text, a missing name or an unknown field on a known kind", () => {
+    expect(issues(result([commitment({ relations: [relation(7)] })]))).toEqual(["window 1, entries[0].relations[0].kind: schema-invalid_type"]);
+    expect(issues(result([commitment({ relations: ["hersteller"] })]))).toEqual(["window 1, entries[0].relations[0]: schema-invalid_type"]);
+    expect(issues(result([commitment({ relations: [relation("customer", "")] })]))).toEqual(["window 1, entries[0].relations[0].name: schema-too_small"]);
+    expect(issues(result([commitment({ relations: [{ ...relation("customer"), extra: 1 }] })]))).toEqual(["window 1, entries[0].relations[0]: schema-unrecognized_keys"]);
+  });
+
+  it("leaves an output of another shape to the schema", () => {
+    for (const output of [null, 1, [], {}, { entries: null }, { nothing_found: false, entries: [null, 1, { relations: null }], new_entities: [] }]) expect(checkWindow(frame, output).ok).toBe(false);
+    expect(checkWindow(frame, { nothing_found: true })).toEqual({ ok: true, entries: [], newEntities: [] });
+  });
+
+  it("counts an overlapping window's copy of a statement once", () => {
+    const checked = checkWindow(frame, result([commitment({ relations: [relation("hersteller")] })]));
+    if (!checked.ok) throw new Error(checked.issues.join("; "));
+    const kept = dedupeAcrossWindows([...checked.entries, ...checked.entries]);
+    expect(kept.map((e) => e.relationsDropped)).toEqual([1]);
   });
 });

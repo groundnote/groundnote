@@ -77,7 +77,7 @@ function extracted(db: Db, sourceId: string, n: number, more: Record<string, unk
   const version = readSourceVersion(db, sourceId, 1);
   if (version === undefined) throw new Error(sourceId);
   const entry = ExtractedEntry.parse({ kind: "note", details: null, statement: "Wir melden uns zum Angebot.", segment: n, quote: QUOTE, relations: [], keywords: [], valid_from: null, valid_until: null, supersedes: null, corroborates: [], answers: [], motivated_by: [], fulfils: [], reading: { context: "Bestellungen von Haken", questions: [{ lang: "de", text: "Wie lange?" }, { lang: "en", text: "How long?" }], applies_when: "Bei jeder Bestellung" }, ...more });
-  const made = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1 }, new Map());
+  const made = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1, relationsDropped: 0 }, new Map());
   if (!made.ok) throw new Error(made.code);
   const { body, source } = made.proposal;
   return { kind: body.kind, statement: body.statement, source_id: source.id, quote: source.quote, timestamp_s: sourceId.startsWith("jamie:") ? (source.timestamp_s ?? null) : null, said_at: body.said_at, speaker: body.speaker, valid_from: body.valid_from, relations: JSON.stringify(body.relations) };
