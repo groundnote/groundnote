@@ -18,6 +18,8 @@ afterEach(() => {
   for (const s of opened.splice(0)) closeStores(s);
 });
 
+type Whole = SignedRequest & { body: Uint8Array };
+
 interface Fixture {
   stores: Stores;
   gate: DelegateGate;
@@ -25,7 +27,7 @@ interface Fixture {
   log: Logger;
   person(email?: string, scopes?: string[], rights?: Right[]): Grant;
   /** A `GET /v1/asks` with a fresh proof. */
-  request(input?: Partial<ProofInput>): SignedRequest;
+  request(input?: Partial<ProofInput>): Whole;
 }
 
 function setup(options: { delegate?: Record<string, unknown> | null; mode?: "cloudflare-access" | "dev-token" } = {}): Fixture {
@@ -54,6 +56,9 @@ function setup(options: { delegate?: Record<string, unknown> | null; mode?: "clo
   };
 }
 
+/** Both steps, as the server takes them for one request. */
+const identify = (f: Fixture, { body, ...request }: Whole): DelegateCaller => f.gate.identify(f.gate.open(request), body);
+
 function denial(run: () => unknown): { status: number; code: string } {
   try {
     run();
@@ -65,8 +70,8 @@ function denial(run: () => unknown): { status: number; code: string } {
 }
 
 /** The same answer for every reason, and the reason in the log without proof, key or e-mail. */
-function expectUnauthorized(f: Fixture, request: SignedRequest, reason: string, grant: string | null = null): void {
-  expect(denial(() => f.gate.identify(request))).toEqual({ status: 401, code: "unauthorized" });
+function expectUnauthorized(f: Fixture, request: Whole, reason: string, grant: string | null = null): void {
+  expect(denial(() => identify(f, request))).toEqual({ status: 401, code: "unauthorized" });
   expect(JSON.parse(f.logs.at(-1) ?? "")).toMatchObject({ event: "access-denied", grant, channel: "delegate", code: "unauthorized", reason });
   const written = f.logs.join("");
   expect(written).not.toContain("@");
@@ -80,7 +85,7 @@ describe("the person a proof names", () => {
   it("is found by e-mail in any ASCII case, with the grant that decides", () => {
     const f = setup();
     const grant = f.person();
-    const caller = f.gate.identify(f.request({ sub: "Anna@Example.ORG" }));
+    const caller = identify(f, f.request({ sub: "Anna@Example.ORG" }));
     expect(caller).toEqual({ channel: "delegate", grant, credential: { auth: "email", identity: PERSON } });
     expect(checkAccess(caller, read("acme"), { scopes: f.stores.scopes, log: f.log }).scopes).toEqual(["acme"]);
     expect(checkAccess(caller, { ...read("acme"), operation: "answer_ask" }, { scopes: f.stores.scopes, log: f.log }).dbs.size).toBe(1);
@@ -94,7 +99,7 @@ describe("the person a proof names", () => {
   it("needs a grant that is still active on every request", () => {
     const f = setup();
     const grant = f.person();
-    expect(f.gate.identify(f.request()).grant.id).toBe(grant.id);
+    expect(identify(f, f.request()).grant.id).toBe(grant.id);
     f.stores.ops.disableGrant(grant.id);
     expectUnauthorized(f, f.request(), "no-person-grant");
   });
@@ -130,7 +135,7 @@ describe("right and scope", () => {
   it("needs `decide` in the grant, also to read", () => {
     const f = setup();
     f.person(PERSON, ["acme"], ["read", "propose", "redact"]);
-    const caller = f.gate.identify(f.request());
+    const caller = identify(f, f.request());
     for (const operation of ["list_asks", "answer_ask"] as const) {
       expect(denial(() => authorizeScopes(caller, { ...read("acme"), operation }, f.log))).toEqual({ status: 403, code: "channel-not-allowed" });
     }
@@ -139,13 +144,13 @@ describe("right and scope", () => {
   it("reaches only scopes named by the grant and by the configuration", () => {
     const f = setup({ delegate: { scopes: ["acme"] } });
     f.person(PERSON, ["acme", "beta"]);
-    const caller = f.gate.identify(f.request());
+    const caller = identify(f, f.request());
     expect(caller.grant.scopes).toEqual(["acme"]);
     expect(denial(() => authorizeScopes(caller, read("beta"), f.log))).toEqual({ status: 403, code: "scope-not-allowed" });
 
     const wide = setup({ delegate: { scopes: ["acme", "beta"] } });
     wide.person(PERSON, ["beta"]);
-    const other = wide.gate.identify(wide.request());
+    const other = identify(wide, wide.request());
     expect(other.grant.scopes).toEqual(["beta"]);
     expect(denial(() => authorizeScopes(other, read("acme"), wide.log))).toEqual({ status: 403, code: "scope-not-allowed" });
   });
@@ -165,7 +170,7 @@ describe("right and scope", () => {
   it("runs exactly the two ask operations, whatever the grant holds, and no other channel runs them", () => {
     const f = setup();
     f.person();
-    const caller = f.gate.identify(f.request());
+    const caller = identify(f, f.request());
     const grant = { ...caller.grant, rights: EVERY_RIGHT };
     expect(admitted({ ...caller, grant }, f.log)).toEqual(["list_asks", "answer_ask"]);
     for (const channel of ["mcp", "approval", "api"] as const) {
@@ -196,7 +201,7 @@ describe("the gate", () => {
     const request = f.request();
     expectUnauthorized(f, { ...request, proof: undefined }, "proof-missing");
     expectUnauthorized(f, { ...request, path: "/v1/asks?scope=beta" }, "proof-path");
-    f.gate.identify(request);
+    identify(f, request);
     expectUnauthorized(f, request, "proof-replayed");
   });
 
@@ -213,7 +218,7 @@ describe("the access log", () => {
   it("stores a delegated request as approval, told apart by its operation", () => {
     const f = setup();
     const grant = f.person();
-    const caller = f.gate.identify(f.request());
+    const caller = identify(f, f.request());
     const access = checkAccess(caller, read("acme"), { scopes: f.stores.scopes, log: f.log });
     logAccess(access.dbs.values(), { caller, operation: "list_asks", outcome: 200, crossScope: false, refs: [], at: NOW });
     expect(access.dbs.get("acme")?.prepare("SELECT grant_id, channel, operation, outcome FROM search_log").all()).toEqual([

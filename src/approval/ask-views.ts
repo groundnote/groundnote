@@ -2,10 +2,12 @@ import { html } from "hono/html";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import { neutralize } from "../security/untrusted.js";
 import type { TwoSourcesBasis } from "../decision/policy/trust-refresh.js";
+import type { AskOutcome } from "../trust/asks.js";
 import type { OperatorSelfBasis } from "../trust/grounds.js";
 import type { TrustBasis, TrustLevel } from "../trust/schemas.js";
+import type { Undecidable } from "../trust/undecidable.js";
 import type { SampleItem, WeeklyItem, WeeklyList } from "../trust/weekly-schemas.js";
-import type { AskOutcome, AskView, OpenAskView, Undecidable } from "./ask-queries.js";
+import type { AskView, OpenAskView } from "./ask-queries.js";
 import { crumbs, hidden, injectionNotice, layout, ruleHref, safeHref, when, type Html, type Viewer } from "./views.js";
 
 /*

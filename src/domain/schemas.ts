@@ -89,6 +89,9 @@ export const ErrorBody = z.object({
   truncated: z.literal(true).optional(),
   /** The next step; every 401 carries the same one (src/http/errors.ts). */
   remedy: z.string().optional(),
+  /** How the ask was closed (`ask-closed`), and the page that decides instead (`approval-page-only`; architecture.md §17.6a). */
+  outcome: z.enum(["confirmed", "rejected", "dismissed", "adopted"]).optional(),
+  approval_url: z.string().optional(),
   /** Seconds until the next try, on a 429 (D131). */
   retry_after_s: z.number().int().positive().optional(),
   /** Why a quote was not found: enums and numbers, never source text (D133). */

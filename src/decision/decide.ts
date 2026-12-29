@@ -5,6 +5,7 @@ import { ruleRef, sourceRef } from "../domain/ids.js";
 import { tombstoneOf } from "../domain/redacted.js";
 import { successorOf } from "../domain/replaced.js";
 import { Day, Instant, Keywords, Relation, RuleIdInput } from "../domain/schemas.js";
+import { todayIn } from "../domain/time.js";
 import type { LexicalOptions } from "../search/lexical/options.js";
 import { Reading } from "../contracts/kinds.js";
 import { personReading } from "../domain/kinds/reading.js";
@@ -31,6 +32,9 @@ export const Change = z
 const Version = z.number().int().positive();
 /** `attest:` marks a confirmation on use (architecture.md §17.6); only `attest()` (V3b) writes it, never a form or API reason. */
 export const notAttest = (reason: string): boolean => !reason.startsWith("attest:");
+/** `answer:ask-<id>:<yes|no>` marks a person's answer to an ask in a front end (§17.6a); only `answerAsk()` writes it. */
+export const ANSWER_REASON = "answer:";
+export const notAnswer = (reason: string): boolean => !reason.trimStart().startsWith(ANSWER_REASON);
 /** `discard-policy:<id>` marks a rejection by an attested discard policy (D465); only `discard-apply.ts` writes it (#432 R1). */
 export const DISCARD_REASON = "discard-policy:";
 /** `discard-policy:standing-<id>:<hit>` marks a rejection by the standing policy (D480); only `standing-discard.ts` writes it. */
@@ -41,6 +45,7 @@ const Reason = z
   .min(1)
   .max(1000)
   .refine(notAttest, { error: "reason must not start with attest:" })
+  .refine(notAnswer, { error: "reason must not start with answer:" })
   .refine(notDiscard, { error: "reason must not start with discard-policy:" });
 
 export const DecisionRequest = z.discriminatedUnion("decision", [
@@ -305,6 +310,12 @@ function reject(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { 
     fts.quote,
   );
   return { ok: true, decided: { ref: ruleRef(row.rule_id, next.version), status: "rejected", refs: [ruleRef(row.rule_id, next.version)], wroteVersions: true } };
+}
+
+/** `valid_until` of a revoke nobody gave a day for: the later of today in the zone and the rule's `valid_from`, as on retract (D85). */
+export function revokedFrom(validFrom: string | undefined, context: { now: Date; structure: { zone: string } }): string {
+  const today = todayIn(context.structure.zone, context.now);
+  return validFrom === undefined || today >= validFrom ? today : validFrom;
 }
 
 function revoke(db: Db, row: StoredVersion, request: Extract<DecisionRequest, { decision: "revoke" }>, context: DecideContext): DecideResult {

@@ -208,7 +208,7 @@ export const EVENT_BODY_MAX_BYTES = 10 * 1024 * 1024;
 const Limits = z
   .object({
     /** D245: failed quote checks count in a bucket of this size on both channels; `/mcp` counts `grant_requests_per_minute` (D241). */
-    requests_per_minute: PerMinute(60, "Requests per minute per grant on `/v1`; failed quote checks on both channels count in a bucket of the same size."),
+    requests_per_minute: PerMinute(60, "Requests per minute per grant on `/v1`; failed quote checks on both channels, and refused proofs of a front end per client address, count in buckets of the same size."),
     grant_requests_per_minute: PerMinute(
       600,
       "Requests per minute per grant on `/mcp`, and proposals per grant over `/v1` and `/mcp` together; handshake and list messages get twice this.",
@@ -217,7 +217,7 @@ const Limits = z
     login_attempts_per_minute: PerMinute(5, "Login attempts per minute per client address on the approval login."),
     exports_per_hour: z.number().int().min(1).max(10_000).default(6).meta({ description: "Scope exports per hour per grant on `GET /v1/export/:scope`." }),
     trusted_proxy: z.boolean().default(false).meta({
-      description: "`true` takes the last `X-Forwarded-For` entry as the client address on the login page and `/v1/events/*`; set it behind a proxy.",
+      description: "`true` takes the last `X-Forwarded-For` entry as the client address on the login page, `/v1/events/*` and `/v1/asks`; set it behind a proxy.",
     }),
     events_per_minute: z.number().int().min(1).default(600).meta({ description: "Proven event deliveries per minute per feeder id (docs/feeders.md §8)." }),
     event_rejections_per_minute: z.number().int().min(1).default(60).meta({

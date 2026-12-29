@@ -203,6 +203,11 @@ proof, key or e-mail. Groundnote cannot see how the person signed in at the fron
 or its private key can answer for every person with `decide` in these scopes.** The block works only in
 `cloudflare-access` mode.
 
+The front end reads `GET /v1/asks?scope=<scope>&limit=<1 to 20>` and answers with `POST /v1/asks/<id>/answer` and
+`{"scope", "ref", "answer": "yes" | "no"}` ([architecture.md](architecture.md) §17.6a with every refusal). Reason,
+statement, quote and source title are foreign text: escape them and show them as a quotation. Where `decidable` is
+`false`, link to `approval_url` instead of offering an answer.
+
 Roll out the image before a configuration with `delegate`: the `access` schema is strict, so an older image refuses the
 key and does not start.
 
@@ -220,7 +225,8 @@ that for handshake and list messages (D241, D242). `POST /v1/proposals` and `pro
 `grant_requests_per_minute`, each message of a batch counted (D243). Failed quote checks take from a bucket of their own,
 `requests_per_minute` per grant on both channels, because one failed check costs a whole probe (D245). The quote budget itself is
 fixed: one probe compares at most 16 MiB of characters and then answers `quote-not-found` (D245). **`trusted_proxy`** (default `false`) makes the last `X-Forwarded-For` entry the client address; it
-applies to the login page and to `/v1/events/*`. Behind a proxy without it, all event requests share the proxy's address: one bad
+applies to the login page, to `/v1/events/*` and to refused proofs of a front end, which count per client address in a bucket of the
+size of `requests_per_minute` (D500). Behind a proxy without it, all event requests share the proxy's address: one bad
 sender uses up the budget of refusals of the rest, and all senders together get the four reads of one address.
 
 ## Feeders

@@ -202,12 +202,12 @@ keys you choose (a scope name, a status name).
 | Key | Type | Required | Default | Allowed values / limits | Description |
 |---|---|---|---|---|---|
 | `limits` | object | no | `{}` |  | In-process abuse limits (token buckets); every key has a safe default. |
-| `limits.requests_per_minute` | integer | no | `60` | 1 to 100000 | Requests per minute per grant on `/v1`; failed quote checks on both channels count in a bucket of the same size. |
+| `limits.requests_per_minute` | integer | no | `60` | 1 to 100000 | Requests per minute per grant on `/v1`; failed quote checks on both channels, and refused proofs of a front end per client address, count in buckets of the same size. |
 | `limits.grant_requests_per_minute` | integer | no | `600` | 1 to 100000 | Requests per minute per grant on `/mcp`, and proposals per grant over `/v1` and `/mcp` together; handshake and list messages get twice this. |
 | `limits.decisions_per_minute` | integer | no | `60` | 1 to 100000 | Approval decisions (also in bulk), structure reviews, restores and redactions per minute per grant. |
 | `limits.login_attempts_per_minute` | integer | no | `5` | 1 to 100000 | Login attempts per minute per client address on the approval login. |
 | `limits.exports_per_hour` | integer | no | `6` | 1 to 10000 | Scope exports per hour per grant on `GET /v1/export/:scope`. |
-| `limits.trusted_proxy` | boolean | no | `false` |  | `true` takes the last `X-Forwarded-For` entry as the client address on the login page and `/v1/events/*`; set it behind a proxy. |
+| `limits.trusted_proxy` | boolean | no | `false` |  | `true` takes the last `X-Forwarded-For` entry as the client address on the login page, `/v1/events/*` and `/v1/asks`; set it behind a proxy. |
 | `limits.events_per_minute` | integer | no | `600` | at least 1 | Proven event deliveries per minute per feeder id (docs/feeders.md §8). |
 | `limits.event_rejections_per_minute` | integer | no | `60` | at least 1 | Refused event requests per minute per client address, so garbage cannot use up a feeder's budget. |
 | `limits.event_validations_per_minute` | integer | no | `30` | at least 1 | Microsoft Graph subscription validations per minute per client address (two per new subscription). |

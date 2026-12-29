@@ -2,8 +2,7 @@ import { z } from "zod";
 import { MANDATORY_EXCEPTIONS, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { RULE_ID, ruleRef, scopeOfRuleId } from "../domain/ids.js";
-import { todayIn } from "../domain/time.js";
-import { decide, notAttest, notDiscard, type DecideContext, type DecisionError, type DecisionErrorCode } from "./decide.js";
+import { decide, notAnswer, notAttest, notDiscard, revokedFrom, type DecideContext, type DecisionError, type DecisionErrorCode } from "./decide.js";
 
 /** The bulk decision on rules held for one reason (practice test 2, Q9; P3, D392): approval channel although under `/v1/`. */
 export const BULK_DECISION_PATH = "/v1/rules/bulk-decision";
@@ -61,6 +60,7 @@ const BulkReason = z
   // A form sends a line break as CRLF, while `maxlength` of its field counts it as one character.
   .refine((reason) => reason.replaceAll("\r\n", "\n").length <= BULK_REASON_MAX, { error: `reason must have at most ${String(BULK_REASON_MAX)} characters` })
   .refine(notAttest, { error: "reason must not start with attest:" })
+  .refine(notAnswer, { error: "reason must not start with answer:" })
   .refine(notDiscard, { error: "reason must not start with discard-policy:" });
 
 const once = { check: (r: { rules: { id: string }[] }): boolean => new Set(r.rules.map((rule) => rule.id)).size === r.rules.length, message: "a rule is named twice" };
@@ -224,7 +224,6 @@ export function bulkRevoke(db: Db, request: BulkRevokeRequest, context: DecideCo
   if (foreign !== undefined) {
     return { ok: false, error: { status: 409, code: "other-scope", message: `${ruleRef(foreign.id, foreign.version)} does not belong to the scope ${request.scope}` } };
   }
-  const today = todayIn(context.structure.zone, context.now);
   try {
     const refs = db.transaction((): string[] =>
       request.rules.map((rule) => {
@@ -233,8 +232,7 @@ export function bulkRevoke(db: Db, request: BulkRevokeRequest, context: DecideCo
         if (now !== undefined && named && (now.status === "proposed" || (now.status === "confirmed" && now.origin !== "auto"))) {
           throw new Refused({ status: 409, code: "not-auto-adopted", current: ruleRef(rule.id, rule.version) });
         }
-        const validUntil = now === undefined || today >= now.valid_from ? today : now.valid_from;
-        const outcome = decide(db, rule.id, { decision: "revoke", version: rule.version, reason: request.reason, valid_until: validUntil }, context);
+        const outcome = decide(db, rule.id, { decision: "revoke", version: rule.version, reason: request.reason, valid_until: revokedFrom(now?.valid_from, context) }, context);
         if (!outcome.ok) throw new Refused(outcome.error);
         return outcome.decided.ref;
       }),

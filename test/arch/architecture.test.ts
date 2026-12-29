@@ -319,11 +319,13 @@ describe("architecture", () => {
     // (test/memory/kinds/state-port.test.ts).
     // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
     // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
-    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
+    // §17.6a: so does the answer to an ask from a front end, through answerAsk() alone.
+    const stateWriters = new Set(["src/http/routes/asks.ts", "src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
     // D465: the composition root wires the discard policy (its attestation and its apply) and nothing else of the person path.
     expect((graph.get("src/main.ts") ?? []).filter(isPersonPath).sort()).toEqual(["src/decision/discard-apply.ts", "src/decision/discard-attest.ts", "src/decision/standing-discard.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file) && file !== "src/main.ts")).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
+    expect((graph.get("src/http/routes/asks.ts") ?? []).filter(isPersonPath)).toEqual(["src/decision/answer-ask.ts"]);
     for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
       expect((graph.get(attester) ?? []).filter(isPersonPath), attester).toEqual(["src/decision/attest.ts"]);
     }

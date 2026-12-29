@@ -47,17 +47,20 @@ export type ProofRefusal =
   | "proof-replayed"
   | "proof-memory-full";
 
-export type ProofResult = { ok: true; subject: string } | { ok: false; reason: ProofRefusal };
+/** A proof whose signature holds for this request line; its body, its single use and the person are still open. */
+export interface OpenedProof {
+  readonly payload: Readonly<z.infer<typeof ProofPayload>>;
+}
 
-/** One request as the server received it. */
+export type Verdict<T> = ({ ok: true } & T) | { ok: false; reason: ProofRefusal };
+
+/** The request line and the proof, as the server received them. */
 export interface SignedRequest {
   /** The header {@link DELEGATE_PROOF_HEADER}; sent more than once it arrives joined by commas and is refused as malformed. */
   proof: string | undefined;
   method: string;
   /** The request target exactly as received, path with query; never rebuilt from parsed parts. */
   path: string;
-  /** The raw bytes of the body, empty without one. */
-  body: Uint8Array;
 }
 
 /** Only the canonical spelling: free bits in the last character would allow several texts for one proof. */
@@ -101,8 +104,8 @@ class UsedProofs {
 
 /**
  * Verifies a single-use proof `v2.<payload>.<signature>` (ECDSA P-256 with SHA-256): a front end signed exactly this
- * request for one person. Synchronous throughout, so no second request runs between the check and the entry that marks
- * the proof as used.
+ * request for one person. In two steps, so a body is read only for a request whose signature holds; each is synchronous,
+ * so no second request runs between the last check and the entry that marks the proof as used.
  */
 export class ProofVerifier {
   private readonly used = new UsedProofs();
@@ -114,13 +117,27 @@ export class ProofVerifier {
     this.startedAtS = Math.floor(settings.now().getTime() / 1000);
   }
 
-  verify(request: SignedRequest): ProofResult {
+  /** Everything that needs no body. */
+  open(request: SignedRequest): Verdict<{ opened: OpenedProof }> {
     if (request.proof === undefined || request.proof === "") return { ok: false, reason: "proof-missing" };
     const payload = this.signedPayload(request.proof);
     if (typeof payload === "string") return { ok: false, reason: payload };
-    const nowS = Math.floor(this.settings.now().getTime() / 1000);
-    const reason = this.mismatch(payload, request) ?? this.outOfTime(payload, nowS) ?? this.used.add(payload.jti, payload.exp, nowS);
+    const reason = this.mismatch(payload, request) ?? this.outOfTime(payload, this.nowS());
+    return reason === undefined ? { ok: true, opened: { payload } } : { ok: false, reason };
+  }
+
+  /** The raw bytes of the body, empty without one; the time again, since a body may take long; then the single use. */
+  use({ payload }: OpenedProof, body: Uint8Array): Verdict<{ subject: string }> {
+    const nowS = this.nowS();
+    const reason =
+      payload.h === createHash("sha256").update(body).digest("base64url")
+        ? (this.outOfTime(payload, nowS) ?? this.used.add(payload.jti, payload.exp, nowS))
+        : "proof-body";
     return reason === undefined ? { ok: true, subject: payload.sub } : { ok: false, reason };
+  }
+
+  private nowS(): number {
+    return Math.floor(this.settings.now().getTime() / 1000);
   }
 
   /** The payload once its signature holds; nothing of it is read before. */
@@ -139,8 +156,7 @@ export class ProofVerifier {
   private mismatch(payload: z.infer<typeof ProofPayload>, request: SignedRequest): ProofRefusal | undefined {
     if (payload.aud !== this.settings.aud) return "proof-audience";
     if (payload.m !== request.method.toUpperCase()) return "proof-method";
-    if (payload.p !== request.path) return "proof-path";
-    return payload.h === createHash("sha256").update(request.body).digest("base64url") ? undefined : "proof-body";
+    return payload.p === request.path ? undefined : "proof-path";
   }
 
   private outOfTime({ iat, exp }: z.infer<typeof ProofPayload>, nowS: number): ProofRefusal | undefined {

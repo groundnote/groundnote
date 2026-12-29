@@ -20,14 +20,20 @@ function setup(keys: readonly PublicJwk[] = [key.jwk]): { verifier: ProofVerifie
   return { verifier, at: () => new Date(now), pass };
 }
 
-const get = (proof: string | undefined, overrides: Partial<SignedRequest> = {}): SignedRequest => ({ proof, method: "GET", path: PATH, body: EMPTY, ...overrides });
+type Whole = SignedRequest & { body: Uint8Array };
+/** Both steps, as the server takes them for one request. */
+function check(verifier: ProofVerifier, { body, ...request }: Whole): unknown {
+  const opened = verifier.open(request);
+  return opened.ok ? verifier.use(opened.opened, body) : opened;
+}
+const get = (proof: string | undefined, overrides: Partial<Whole> = {}): Whole => ({ proof, method: "GET", path: PATH, body: EMPTY, ...overrides });
 const refused = (reason: string) => ({ ok: false, reason });
 const ACCEPTED = { ok: true, subject: "anna@example.org" };
 
 /** The verdict on an honest payload with `changes`, signed with `by`. */
 function verdictOn(changes: Record<string, unknown>, by: FrontEndKey = key): unknown {
   const { verifier, at } = setup();
-  return verifier.verify(get(signPayload({ ...proofPayload({ at: at() }), ...changes }, by)));
+  return check(verifier, get(signPayload({ ...proofPayload({ at: at() }), ...changes }, by)));
 }
 
 describe("a proof made by the issuer of the front end", () => {
@@ -48,12 +54,12 @@ describe("a proof made by the issuer of the front end", () => {
   }
 
   it("verifies without a body and with one that is not ASCII", () => {
-    expect(verifier().verify({ proof: GET_PROOF, method: "GET", path: "/v1/asks?scope=acme&limit=5", body: EMPTY })).toEqual(ACCEPTED);
-    expect(verifier().verify({ proof: POST_PROOF, method: "POST", path: "/v1/asks/7/answer", body: Buffer.from(body) })).toEqual(ACCEPTED);
+    expect(check(verifier(), { proof: GET_PROOF, method: "GET", path: "/v1/asks?scope=acme&limit=5", body: EMPTY })).toEqual(ACCEPTED);
+    expect(check(verifier(), { proof: POST_PROOF, method: "POST", path: "/v1/asks/7/answer", body: Buffer.from(body) })).toEqual(ACCEPTED);
   });
 
   it("does not verify for another ask", () => {
-    expect(verifier().verify({ proof: POST_PROOF, method: "POST", path: "/v1/asks/8/answer", body: Buffer.from(body) })).toEqual(refused("proof-path"));
+    expect(check(verifier(), { proof: POST_PROOF, method: "POST", path: "/v1/asks/8/answer", body: Buffer.from(body) })).toEqual(refused("proof-path"));
   });
 });
 
@@ -61,7 +67,7 @@ describe("the request a proof was signed for", () => {
   it("is accepted, also with the method in lower case", () => {
     expect(verdictOn({})).toEqual(ACCEPTED);
     const { verifier, at } = setup();
-    expect(verifier.verify(get(signPayload(proofPayload({ at: at() }), key), { method: "get" }))).toEqual(ACCEPTED);
+    expect(check(verifier, get(signPayload(proofPayload({ at: at() }), key), { method: "get" }))).toEqual(ACCEPTED);
   });
 
   it.each([
@@ -73,7 +79,7 @@ describe("the request a proof was signed for", () => {
     ["another body", { body: Buffer.from("{}") }, "proof-body"],
   ])("is not %s", (_label, overrides, reason) => {
     const { verifier, at } = setup();
-    expect(verifier.verify(get(signPayload(proofPayload({ at: at() }), key), overrides))).toEqual(refused(reason));
+    expect(check(verifier, get(signPayload(proofPayload({ at: at() }), key), overrides))).toEqual(refused(reason));
   });
 
   it("is not one for another service", () => {
@@ -89,23 +95,23 @@ describe("the signature", () => {
   it("is accepted from either key while one replaces the other, and only then", () => {
     const next = frontEndKey();
     const both = setup([key.jwk, next.jwk]);
-    for (const by of [key, next]) expect(both.verifier.verify(get(signPayload(proofPayload({ at: both.at() }), by)))).toEqual(ACCEPTED);
+    for (const by of [key, next]) expect(check(both.verifier, get(signPayload(proofPayload({ at: both.at() }), by)))).toEqual(ACCEPTED);
     const after = setup([next.jwk]);
-    expect(after.verifier.verify(get(signPayload(proofPayload({ at: after.at() }), key)))).toEqual(refused("proof-signature"));
+    expect(check(after.verifier, get(signPayload(proofPayload({ at: after.at() }), key)))).toEqual(refused("proof-signature"));
   });
 
   it("covers the payload: a changed one is refused before any field is read", () => {
     const { verifier, at } = setup();
     const [prefix, , signature] = signPayload(proofPayload({ at: at() }), key).split(".");
     const forged = Buffer.from(JSON.stringify({ ...proofPayload({ at: at() }), aud: "x", sub: "bob@example.org" })).toString("base64url");
-    expect(verifier.verify(get(`${String(prefix)}.${forged}.${String(signature)}`))).toEqual(refused("proof-signature"));
+    expect(check(verifier, get(`${String(prefix)}.${forged}.${String(signature)}`))).toEqual(refused("proof-signature"));
   });
 
   it("is refused in DER form", () => {
     const { verifier, at } = setup();
     const text = signPayload(proofPayload({ at: at() }), key).split(".").slice(0, 2).join(".");
     const der = sign("sha256", Buffer.from(text), key.privateKey).toString("base64url");
-    expect(verifier.verify(get(`${text}.${der}`))).toEqual(refused("proof-malformed"));
+    expect(check(verifier, get(`${text}.${der}`))).toEqual(refused("proof-malformed"));
   });
 });
 
@@ -135,14 +141,14 @@ describe("the form", () => {
     ["more than 4096 characters", signPayload({ ...proofPayload({ at: at() }), extra: "x".repeat(4_096) }, key), "proof-malformed"],
     ["a signed text of another version", signPayload(proofPayload({ at: at() }), key, "v3").replace(/^v3/, "v2"), "proof-signature"],
   ])("refuses %s", (_label, proof, reason) => {
-    expect(setup().verifier.verify(get(proof))).toEqual(refused(reason));
+    expect(check(setup().verifier, get(proof))).toEqual(refused(reason));
   });
 
   it("refuses a header sent twice, which arrives joined", () => {
     const headers = new Headers();
     headers.append("x-groundnote-proof", valid);
     headers.append("x-groundnote-proof", valid);
-    expect(setup().verifier.verify(get(headers.get("x-groundnote-proof") ?? undefined))).toEqual(refused("proof-malformed"));
+    expect(check(setup().verifier, get(headers.get("x-groundnote-proof") ?? undefined))).toEqual(refused("proof-malformed"));
   });
 
   it.each([
@@ -152,7 +158,7 @@ describe("the form", () => {
     ["a time that is no integer", { ...proofPayload({ at: at() }), iat: 1.5 }],
     ["a time as text", { ...proofPayload({ at: at() }), exp: "1" }],
   ])("refuses a signed payload with %s", (_label, signedPayload) => {
-    expect(setup().verifier.verify(get(signPayload(signedPayload, key)))).toEqual(refused("proof-malformed"));
+    expect(check(setup().verifier, get(signPayload(signedPayload, key)))).toEqual(refused("proof-malformed"));
   });
 });
 
@@ -161,9 +167,9 @@ describe("the time", () => {
     const { verifier, at, pass } = setup();
     const [first, late] = [signPayload(proofPayload({ at: at() }), key), signPayload(proofPayload({ at: at() }), key)];
     pass(60);
-    expect(verifier.verify(get(first))).toEqual(ACCEPTED);
+    expect(check(verifier, get(first))).toEqual(ACCEPTED);
     pass(1);
-    expect(verifier.verify(get(late))).toEqual(refused("proof-expired"));
+    expect(check(verifier, get(late))).toEqual(refused("proof-expired"));
   });
 
   it("may start 5 seconds ahead, not 6", () => {
@@ -178,11 +184,19 @@ describe("the time", () => {
     expect(verdictOn({ iat: iat + 1, exp: iat })).toEqual(refused("proof-lifetime"));
   });
 
+  it("is asked again once the body is in", () => {
+    const { verifier, at, pass } = setup();
+    const opened = verifier.open(get(signPayload(proofPayload({ at: at() }), key)));
+    if (!opened.ok) throw new Error(opened.reason);
+    pass(61);
+    expect(verifier.use(opened.opened, EMPTY)).toEqual(refused("proof-expired"));
+  });
+
   it("does not reach back before the start, nor to what the process before could have accepted", () => {
     const start = NOW.getTime() / 1000;
     const { verifier, pass } = setup();
     pass(-50);
-    const issued = (iat: number): unknown => verifier.verify(get(signPayload({ ...proofPayload({ at: NOW }), iat, exp: iat + 60 }, key)));
+    const issued = (iat: number): unknown => check(verifier, get(signPayload({ ...proofPayload({ at: NOW }), iat, exp: iat + 60 }, key)));
     expect(issued(start - 1)).toEqual(refused("proof-before-start"));
     expect(issued(start + 5)).toEqual(refused("proof-before-start"));
     expect(issued(start + 6)).toEqual(ACCEPTED);
@@ -193,29 +207,38 @@ describe("single use", () => {
   it("refuses a proof the second time, to its last second", () => {
     const { verifier, at, pass } = setup();
     const proof = signPayload(proofPayload({ at: at() }), key);
-    expect(verifier.verify(get(proof))).toEqual(ACCEPTED);
-    expect(verifier.verify(get(proof))).toEqual(refused("proof-replayed"));
+    expect(check(verifier, get(proof))).toEqual(ACCEPTED);
+    expect(check(verifier, get(proof))).toEqual(refused("proof-replayed"));
     pass(60);
-    expect(verifier.verify(get(proof))).toEqual(refused("proof-replayed"));
+    expect(check(verifier, get(proof))).toEqual(refused("proof-replayed"));
+  });
+
+  it("holds for two requests opened with one proof before either body is in", () => {
+    const { verifier, at } = setup();
+    const proof = signPayload(proofPayload({ at: at() }), key);
+    const [first, second] = [verifier.open(get(proof)), verifier.open(get(proof))];
+    if (!first.ok || !second.ok) throw new Error("expected both to open");
+    expect(verifier.use(second.opened, EMPTY)).toEqual(ACCEPTED);
+    expect(verifier.use(first.opened, EMPTY)).toEqual(refused("proof-replayed"));
   });
 
   it("goes by `jti`, not by the text", () => {
     const { verifier, at } = setup();
     const payload = proofPayload({ at: at() });
-    expect(verifier.verify(get(signPayload(payload, key)))).toEqual(ACCEPTED);
-    expect(verifier.verify(get(signPayload(payload, key)))).toEqual(refused("proof-replayed"));
+    expect(check(verifier, get(signPayload(payload, key)))).toEqual(ACCEPTED);
+    expect(check(verifier, get(signPayload(payload, key)))).toEqual(refused("proof-replayed"));
   });
 
   it("does not use up a proof sent with another request", () => {
     const { verifier, at } = setup();
     const proof = signPayload(proofPayload({ at: at() }), key);
-    expect(verifier.verify(get(proof, { path: "/v1/asks?scope=beta" }))).toEqual(refused("proof-path"));
-    expect(verifier.verify(get(proof))).toEqual(ACCEPTED);
+    expect(check(verifier, get(proof, { path: "/v1/asks?scope=beta" }))).toEqual(refused("proof-path"));
+    expect(check(verifier, get(proof))).toEqual(ACCEPTED);
   });
 
   it("refuses everything while the memory is full and goes on once proofs have ended", () => {
     const { verifier, at, pass } = setup();
-    const next = (): unknown => verifier.verify(get(signPayload(proofPayload({ at: at() }), key)));
+    const next = (): unknown => check(verifier, get(signPayload(proofPayload({ at: at() }), key)));
     for (let i = 0; i < PROOF_MEMORY_MAX; i++) expect(next()).toEqual(ACCEPTED);
     expect(next()).toEqual(refused("proof-memory-full"));
     pass(65);
@@ -227,16 +250,16 @@ describe("single use", () => {
   it("does not reopen a forgotten proof when the clock steps back", () => {
     const { verifier, at, pass } = setup();
     const proof = signPayload(proofPayload({ at: at() }), key);
-    expect(verifier.verify(get(proof))).toEqual(ACCEPTED);
+    expect(check(verifier, get(proof))).toEqual(ACCEPTED);
     pass(66);
-    expect(verifier.verify(get(signPayload(proofPayload({ at: at() }), key)))).toEqual(ACCEPTED);
+    expect(check(verifier, get(signPayload(proofPayload({ at: at() }), key)))).toEqual(ACCEPTED);
     pass(-10);
-    expect(verifier.verify(get(proof))).toEqual(refused("proof-replayed"));
+    expect(check(verifier, get(proof))).toEqual(refused("proof-replayed"));
   });
 
   it("hashes the body as bytes", () => {
     const { verifier, at } = setup();
     const body = Uint8Array.from([0xff, 0x00, 0xfe]);
-    expect(verifier.verify(get(signPayload({ ...proofPayload({ at: at() }), h: bodyHash(body) }, key), { body }))).toEqual(ACCEPTED);
+    expect(check(verifier, get(signPayload({ ...proofPayload({ at: at() }), h: bodyHash(body) }, key), { body }))).toEqual(ACCEPTED);
   });
 });

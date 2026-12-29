@@ -9,6 +9,7 @@ import { callerOf } from "../http/route-context.js";
 import type { App, RouteDeps } from "../http/app.js";
 import { ApiError, validationFailed } from "../http/errors.js";
 import { dismissAsk } from "../trust/asks.js";
+import { AskId } from "../trust/schemas.js";
 import { weeklyList } from "../trust/weekly.js";
 import { askById, openAsks } from "./ask-queries.js";
 import { asksHref, asksPage } from "./ask-views.js";
@@ -22,7 +23,6 @@ export const ASK_DISMISS_PATH = /^\/approval\/asks\/[^/]+\/dismiss$/;
 export const ASKS_PAGE_PATH = "/approval/asks";
 
 const AsksQuery = z.object({ scope: ScopeName }).strict();
-const AskId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid ask id").transform(Number);
 
 type DismissOutcome = { status: 200; ref: string } | { status: 404 } | { status: 409 };
 

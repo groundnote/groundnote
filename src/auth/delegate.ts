@@ -1,6 +1,6 @@
 import type { AuthSettings } from "./credentials.js";
 import { emailIdentity } from "./access-jwt.js";
-import { ProofVerifier, type ProofRefusal, type SignedRequest } from "./delegate-proof.js";
+import { ProofVerifier, type OpenedProof, type ProofRefusal, type SignedRequest } from "./delegate-proof.js";
 import { AccessError, findGrant, grantExpired, type DelegateCaller } from "./scope-check.js";
 import { delegatePublicKey } from "../config/delegate.js";
 import { agentEmailsOf, type Config } from "../config/file.js";
@@ -18,12 +18,16 @@ export interface DelegateDeps {
 /** Step 1 of the scope check for the paths a front end may call with a signed proof. */
 export interface DelegateGate {
   /**
-   * The person a valid, unused proof names, with their grant as it stands now and only the scopes that
-   * `access.delegate.scopes` names too. Throws the same `AccessError` 401 for every other request; the reason is in the
-   * log. Right and scope are still to be checked with `checkAccess`. A proof counts as used once it is verified, whatever
-   * the request answers. No cookie, Access JWT or bearer is read.
+   * All of the proof that needs no body, so the caller reads one only for a signed request. This and {@link identify} throw
+   * the same `AccessError` 401 for every refusal; the reason is in the log. No cookie, Access JWT or bearer is read.
    */
-  identify(request: SignedRequest): DelegateCaller;
+  open(request: SignedRequest): OpenedProof;
+  /**
+   * The person an opened, unused proof names, with their grant as it stands now and only the scopes that
+   * `access.delegate.scopes` names too. Right and scope are still to be checked with `checkAccess`. A proof counts as used
+   * once its body fits, whatever the request answers.
+   */
+  identify(opened: OpenedProof, body: Uint8Array): DelegateCaller;
 }
 
 type Refusal = ProofRefusal | "delegate-off" | "subject-malformed" | "no-person-grant" | "grant-expired" | "agent-application";
@@ -44,9 +48,14 @@ export function delegateGate(deps: DelegateDeps): DelegateGate {
   };
 
   return {
-    identify(request) {
+    open(request) {
       if (verifier === undefined) return refuse("delegate-off");
-      const proof = verifier.verify(request);
+      const proof = verifier.open(request);
+      return proof.ok ? proof.opened : refuse(proof.reason);
+    },
+    identify(opened, body) {
+      if (verifier === undefined) return refuse("delegate-off");
+      const proof = verifier.use(opened, body);
       if (!proof.ok) return refuse(proof.reason);
       const identity = emailIdentity(proof.subject);
       if (identity === undefined) return refuse("subject-malformed");

@@ -1,24 +1,21 @@
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
-import { ruleRef, sourceRef } from "../domain/ids.js";
 import { followable, statementSources, twoSourcesNow, type PairReading, type StatementSources } from "../decision/policy/trust-refresh.js";
 import { latestSourceVersion } from "../domain/source-read.js";
 import { dismissedByPerson, operatorSelf } from "../trust/grounds.js";
 import { supportedAt } from "../trust/supported.js";
 import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
-import { replacedOf } from "../domain/provenance.js";
-import { tombstoneOf } from "../domain/redacted.js";
-import type { AskerKind } from "../trust/asks.js";
-import { basisOf, conflictsOf, exceptionsOf as shownExceptionsOf, trustOf, type HeadStatus } from "../trust/level.js";
+import type { AskerKind, AskOutcome } from "../trust/asks.js";
+import { answerabilityOf, type Answerability } from "../trust/answerable.js";
+import { basisOf, conflictsOf, exceptionsOf as shownExceptionsOf, storedExceptions, trustOf, type HeadStatus } from "../trust/level.js";
 import type { Trust } from "../trust/schemas.js";
+import { DECIDABLE_ASK, undecidableOf, type Undecidable } from "../trust/undecidable.js";
 import { usesOfRules } from "../trust/uses.js";
 
 /*
  * What the approval pages read of `trust_ask` (architecture.md §17.6 "Approval channel", D445, E-008 V3a-2). Reads only;
  * the single writer stays `src/trust/asks.ts`.
  */
-
-export type AskOutcome = "confirmed" | "rejected" | "dismissed" | "adopted";
 
 export interface AskView {
   id: number;
@@ -34,15 +31,6 @@ export interface AskView {
   closedBy: string | null;
   outcome: AskOutcome | null;
 }
-
-/**
- * Why nobody can decide the statement any more (S3 of V3a-1), so the ask can only be dismissed: redacted, superseded,
- * rejected, or a proposal replaced (D393, D410) by its successor (`by`) after it expired or by a newer source version.
- */
-export type Undecidable =
-  | { cause: "redacted" | "superseded" | "rejected" }
-  | { cause: "expired" | "source-version"; by: string | null; sourceVersion: number | null }
-  | { cause: "corroborated"; by: string; sourceVersion: null };
 
 export interface OpenAskView extends AskView {
   current: { version: number; status: string; statement: string; quote: string; saidAt: string; sourceLink: string | null };
@@ -97,22 +85,6 @@ function view(row: AskRow): AskView {
     closedBy: row.closed_by,
     outcome: row.outcome,
   };
-}
-
-function undecidableOf(db: Db, ruleId: string, current: CurrentRow): Undecidable | null {
-  if (tombstoneOf(db, ruleRef(ruleId)) !== undefined || tombstoneOf(db, sourceRef(current.source_id)) !== undefined) return { cause: "redacted" };
-  if (current.status === "superseded" || current.status === "rejected") return { cause: current.status };
-  const replaced = replacedOf(db, ruleId);
-  if (replaced === null) return null;
-  if (replaced.cause === "corroborated") return { cause: "corroborated", by: replaced.by, sourceVersion: null };
-  return { cause: replaced.cause, by: replaced.by, sourceVersion: replaced.source_version };
-}
-
-function exceptionsOf(db: Db, ruleId: string, version: number): string[] {
-  const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1").pluck().get(ruleId, version) as
-    | string
-    | undefined;
-  return stored === undefined ? [] : (JSON.parse(stored) as string[]);
 }
 
 function isMandatory(exception: string): exception is MandatoryException {
@@ -170,7 +142,7 @@ export type AskReading = Omit<PairReading, "now">;
  * The open asks of one scope file, most used first (`uses_7d`, §17.7), then oldest, then by id. An ask on a statement
  * nobody can decide any more stays listed with its cause, so a person can dismiss it (S3 of V3a-1). One read of the
  * keyed statements, one of `search_log` and one of the statement keys of the open proposals serve the whole page (V2 S1,
- * V9b), at most `ASK_SCOPE_OPEN` asks.
+ * V9b): at most `ASK_SCOPE_OPEN` asks a person can still decide, and the others until somebody dismisses them (D500).
  */
 export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: AskReading): OpenAskView[] {
   const rows = db.prepare(`SELECT ${ASK_COLUMNS} FROM trust_ask WHERE closed_at IS NULL`).all() as AskRow[];
@@ -184,8 +156,8 @@ export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: 
   const statements = (): StatementSources => (read ??= statementSources(db, scope));
   const asks = rows.map((row): OpenAskView => {
     const head = current.get(row.rule_id) as CurrentRow;
-    const undecidable = undecidableOf(db, row.rule_id, head);
-    const exceptions = exceptionsOf(db, row.rule_id, head.version);
+    const undecidable = undecidableOf(db, row.rule_id);
+    const exceptions = storedExceptions(db, row.rule_id, head.version) ?? [];
     return {
       ...view(row),
       current: {
@@ -205,6 +177,64 @@ export function openAsks(db: Db, scope: string, now: Date, zone: string, trust: 
     };
   });
   return asks.sort((a, b) => b.uses7d - a.uses7d || a.askedAt.localeCompare(b.askedAt) || a.id - b.id);
+}
+
+/** An open ask as a front end reads it (architecture.md §17.6a). */
+export interface RecentAsk extends Answerability {
+  id: number;
+  ruleId: string;
+  /** The current version of the statement, not the one the asker read. */
+  version: number;
+  reason: string;
+  askedAt: string;
+  statement: string;
+  quote: string;
+  saidAt: string;
+  source: { kind: string; title: string | null; sender: string | null; link: string | null };
+}
+
+interface RecentRow {
+  id: number;
+  rule_id: string;
+  version: number;
+  reason: string;
+  asked_at: string;
+  statement: string;
+  quote: string;
+  said_at: string;
+  kind: string;
+  title: string | null;
+  sender: string | null;
+  link: string | null;
+}
+
+/**
+ * The newest open asks a person can still decide, at most `limit`, and whether there are more. Not {@link openAsks}: that
+ * one asks the trust grounds, the pairs and the uses of every open ask for the page, which none of these fields needs.
+ */
+export function recentAsks(db: Db, limit: number): { asks: RecentAsk[]; more: boolean } {
+  const rows = db
+    .prepare(
+      `SELECT a.id, a.rule_id, a.reason, a.asked_at, c.version, c.statement, c.quote, c.said_at, s.kind, s.title, s.sender, s.link
+         FROM trust_ask a ${DECIDABLE_ASK} JOIN current_source s ON s.id = c.source_id
+        WHERE a.closed_at IS NULL ORDER BY a.asked_at DESC, a.id DESC LIMIT ?`,
+    )
+    .all(limit + 1) as RecentRow[];
+  if (rows.length === 0) return { asks: [], more: false };
+  const keyed = scopeKeyedReader(db);
+  const asks = rows.slice(0, limit).map((row): RecentAsk => ({
+    id: row.id,
+    ruleId: row.rule_id,
+    version: row.version,
+    reason: row.reason,
+    askedAt: row.asked_at,
+    statement: row.statement,
+    quote: row.quote,
+    saidAt: row.said_at,
+    source: { kind: row.kind, title: row.title, sender: row.sender, link: row.link },
+    ...answerabilityOf(db, row.rule_id, row.version, keyed),
+  }));
+  return { asks, more: rows.length > limit };
 }
 
 /** Every ask of one rule, open and closed, oldest first: the block "Asked by agents" of the rule page. */

@@ -96,6 +96,12 @@ export function needsApprovalPage(db: Db, ruleId: string, version: number): bool
   return hold.exceptions === null || hold.exceptions.length > 0 || hold.doubted || hold.replaced || hold.checked || blended(db, ruleId, version);
 }
 
+/** The exceptions of the newest classification up to the version, as stored; null when nothing has classified it. */
+export function storedExceptions(db: Db, ruleId: string, version: number): string[] | null {
+  const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1").pluck().get(ruleId, version) as string | undefined;
+  return stored === undefined ? null : (JSON.parse(stored) as string[]);
+}
+
 /**
  * The mandatory exceptions a proposal's newest classification up to its version raised, in `MANDATORY_EXCEPTIONS` order,
  * for `trust.exceptions` (§17.2 "Marking"); [] for any other status, which a person or the policy decided. Reads the
@@ -103,11 +109,7 @@ export function needsApprovalPage(db: Db, ruleId: string, version: number): bool
  */
 export function exceptionsOf(db: Db, row: { rule_id: string; version: number; status: string }): MandatoryException[] {
   if (row.status !== "proposed") return [];
-  const stored = db
-    .prepare("SELECT exceptions FROM classification WHERE rule_id = ? AND version <= ? ORDER BY id DESC LIMIT 1")
-    .pluck()
-    .get(row.rule_id, row.version) as string | undefined;
-  const raised = new Set(stored === undefined ? [] : (JSON.parse(stored) as string[]));
+  const raised = new Set(storedExceptions(db, row.rule_id, row.version));
   return MANDATORY_EXCEPTIONS.filter((e) => raised.has(e));
 }
 
