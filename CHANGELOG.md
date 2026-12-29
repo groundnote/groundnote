@@ -21,6 +21,8 @@ All notable changes to this project are documented here. The format follows
 - The limits on open asks (10 per agent, 20 per person, 200 per scope) count only asks a person can still decide. One on
   a replaced, superseded, rejected or erased statement stays on the approval page until dismissed but no longer takes a
   place, so the page can list more than 200.
+- The approval page shows the id a relation carries beside its name, such as a customer number: every reader gets it once
+  the statement is confirmed.
 - A reason for a decision, a bulk decision or a retract must not start with `answer:`; the prefix is reserved, like
   `attest:`.
 
