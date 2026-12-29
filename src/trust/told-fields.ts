@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { DETAILS, EntryKind } from "../contracts/kinds.js";
+import type { DETAILS, EntryKind, StoredReading } from "../contracts/kinds.js";
 import type { Relation } from "../domain/schemas.js";
 import type { VersionSegment } from "../domain/source-read.js";
 import type { StoredRow } from "../domain/kinds/stored-request.js";
@@ -34,13 +34,13 @@ export const VERSION_FATES: Fates<keyof StoredRow | LedgerColumn> = {
   kind: { fate: "shown", why: "always", page: "`resolution`" },
   statement: { fate: "shown", why: "always" },
   source_id: { fate: "unseen", why: "an id; the source is told by kind, title, sender and link" },
-  quote: { fate: "shown", why: "always; `quote_doubted` marks one the judge did not find to bear the statement" },
+  quote: { fate: "shown", why: "always; `quote_doubted` marks one the judge did not find to bear the statement", page: "it stands only in an attachment, whose author no front end names" },
   timestamp_s: { fate: "unseen", why: "the quote check bound it to within two minutes of the quote" },
   source_link: { fate: "page", why: "a link no version of the source had; one it had is told as the source's own" },
   said_at: { fate: "shown", why: "always", page: "another day than the place quoted, or than the source where it has no segments" },
-  speaker: { fate: "shown", why: "unless it is the sender", page: "another one than the source names at the quote" },
+  speaker: { fate: "shown", why: "unless it is the sender", page: "another one than the source names at the quote; with one or without, where the quote stands only in an attachment" },
   relations: { fate: "shown", why: "by RELATION_FATES", page: "by RELATION_FATES" },
-  keywords: { fate: "unseen", why: "found by, not read as part of the statement", page: "the payment check of the policy finds something in them" },
+  keywords: { fate: "unseen", why: "a reader gets them (`read_rule`), as words to find it by", page: "one of them holds payment data: an account, or an amount from the threshold on" },
   valid_from: { fate: "shown", why: "unless it is the day it was said or happened" },
   valid_until: { fate: "page", why: "an end; the database allows one only on a statement no longer open" },
   expires_on: { fate: "shown", why: "when set" },
@@ -48,7 +48,7 @@ export const VERSION_FATES: Fates<keyof StoredRow | LedgerColumn> = {
   superseded_by: { fate: "page", why: "set only on a statement no longer open, which no ask on the list has" },
   status: { fate: "unseen", why: "a yes means the same for a proposal and for an adopted statement" },
   details: { fate: "shown", why: "by DETAIL_FATES", page: "by DETAIL_FATES" },
-  reading: { fate: "unseen", why: "search alone reads it, no answer to a reader holds it", page: "the payment check of the policy finds something in it" },
+  reading: { fate: "unseen", why: "by READING_FATES", page: "by READING_FATES" },
   reason: { fate: "unseen", why: "why this version was written, by code; the answer writes its own" },
   changed_by: { fate: "unseen", why: "the grant that filed it; the answer names the person" },
   changed_at: { fate: "unseen", why: "when it was filed; `asked_at` and `said_at` are shown" },
@@ -56,9 +56,26 @@ export const VERSION_FATES: Fates<keyof StoredRow | LedgerColumn> = {
 
 /** One entry of `relations`. */
 export const RELATION_FATES: Fates<keyof Relation> = {
-  kind: { fate: "unseen", why: "a filter of the search, one lower-case word of at most 30 characters; from the list `graph.relation_kinds`, except in what the extraction files, which nothing holds against it" },
+  kind: { fate: "page", why: "one outside `graph.relation_kinds`: a reader gets it, nothing holds what the extraction files against the list, and an account fits into it; one of the list is not shown" },
   name: { fate: "shown", why: "in `about`, unless the statement names it beyond doubt", page: "a name nobody may be shown" },
-  ref: { fate: "shown", why: "an entity by its name of today", page: "anything but the ref of an entity: a reader gets it, and it may be a customer or account number" },
+  ref: { fate: "shown", why: "an entity by its name of today", page: "anything but the ref of an entity, in a version it has: a reader gets it, and it may be a customer or account number" },
+};
+
+const SEARCHED = "search alone reads it, no answer to a reader holds it";
+const PAYS = "it holds payment data: an account, or an amount from the threshold on";
+const WRITTEN_BY: Told = { fate: "unseen", why: "who wrote the field; no answer to a reader holds it" };
+
+/** `reading`, per field. */
+export const READING_FATES: { readonly [K in keyof StoredReading]: Fates<keyof NonNullable<StoredReading[K]>> } = {
+  context: { value: { fate: "unseen", why: SEARCHED, page: PAYS }, origin: WRITTEN_BY },
+  questions: { value: { fate: "unseen", why: "by QUESTION_FATES", page: "by QUESTION_FATES" }, origin: WRITTEN_BY },
+  applies_when: { value: { fate: "unseen", why: SEARCHED, page: PAYS }, origin: WRITTEN_BY },
+};
+
+/** One entry of `reading.questions`. */
+export const QUESTION_FATES: Fates<keyof NonNullable<StoredReading["questions"]>["value"][number]> = {
+  lang: { fate: "unseen", why: "one of two languages" },
+  text: { fate: "unseen", why: SEARCHED, page: PAYS },
 };
 
 const LABEL = "always, by the entity's name of today";
@@ -128,4 +145,29 @@ export const SEGMENT_FATES: Fates<keyof VersionSegment | "source_id"> = {
   speaker: { fate: "page", why: "another one than the statement's" },
   text: { fate: "unseen", why: "the text the quote was checked against" },
   heading_path: { fate: "unseen", why: "the heading above the quote; no answer about a statement holds it" },
+};
+
+type AttachmentColumn = "source_id" | "n" | "filename" | "media_type" | "size" | "external" | "text" | "text_origin";
+
+/** `current_source_attachment`: what a reader gets of the source's files. A yes does not change it. */
+export const ATTACHMENT_FATES: Fates<AttachmentColumn> = {
+  source_id: { fate: "unseen", why: "an id" },
+  n: { fate: "unseen", why: "a number" },
+  filename: { fate: "unseen", why: "a reader gets it as the source's, not as the statement's; the link leads to it" },
+  media_type: { fate: "unseen", why: "what kind of file it is" },
+  size: { fate: "unseen", why: "a number of bytes" },
+  external: { fate: "unseen", why: "the id the file has where it came from" },
+  text: { fate: "page", why: "the quote stands in it and not in the mail" },
+  text_origin: { fate: "unseen", why: "how the text was read from the file" },
+};
+
+type ParticipantColumn = "source_id" | "version" | "n" | "name" | "address";
+
+/** `source_participant`: who took part, as the feeder delivered it. A yes does not change it. */
+export const PARTICIPANT_FATES: Fates<ParticipantColumn> = {
+  source_id: { fate: "unseen", why: "an id" },
+  version: { fate: "unseen", why: "the version of the source" },
+  n: { fate: "unseen", why: "a number" },
+  name: { fate: "unseen", why: "no answer about a statement holds it; who said the quote is the speaker" },
+  address: { fate: "unseen", why: "no answer about a statement holds it" },
 };

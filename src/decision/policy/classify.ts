@@ -262,9 +262,7 @@ const anyKeyword = (normalized: string, list: readonly string[]): boolean => lis
  */
 export function textPatterns(text: string, thresholdEur: number): Set<ClassPatternId> {
   const shaped = skeleton(text);
-  const found = new Set<ClassPatternId>([...ibanPatterns(shaped), ...amountPatterns(shaped, thresholdEur)]);
-  if (PAY_BIC.test(shaped)) found.add("pay-bic");
-  if (PAY_ACCOUNT.test(shaped)) found.add("pay-account");
+  const found = new Set<ClassPatternId>(moneyPatterns(shaped, thresholdEur));
   if (hasEmail(shaped)) found.add("pd-email");
   if (hasPhone(shaped)) found.add("pd-phone");
   for (const id of keywordPatterns(shaped)) found.add(id);
@@ -272,6 +270,16 @@ export function textPatterns(text: string, thresholdEur: number): Set<ClassPatte
   const folded = foldLatin(shaped);
   if (folded !== shaped) for (const id of keywordPatterns(folded)) found.add(id);
   return found;
+}
+
+/** The accounts and amounts of §5.3 in one skeleton. */
+function moneyPatterns(shaped: string, thresholdEur: number): ("pay-iban" | "pay-iban-shape" | "pay-amount" | "price-amount" | "pay-bic" | "pay-account")[] {
+  return [
+    ...ibanPatterns(shaped),
+    ...amountPatterns(shaped, thresholdEur),
+    ...(PAY_BIC.test(shaped) ? (["pay-bic"] as const) : []),
+    ...(PAY_ACCOUNT.test(shaped) ? (["pay-account"] as const) : []),
+  ];
 }
 
 /** The keyword families of §5.3 in one skeleton. */
@@ -430,9 +438,13 @@ const TEXT_DOUBTS: readonly DoubtId[] = [
   "scan-truncated", "non-ascii-digits", "mixed-script", "combining-mark", "foreign-letter", "amount-words", "digit-run",
 ];
 
-/** Whether the payment check of P (§5.3, class `payment`) finds something in these texts, read as the classification reads them. */
+/**
+ * Whether these texts hold payment data (§5.3): an account, or an amount from the threshold of the class on, read as the
+ * classification reads them. Words about money (`pay-kw`) are none: they tell nobody where to pay or how much.
+ */
 export function namesPayment(texts: readonly ScanText[], approval: ApprovalConfig | undefined): boolean {
-  return [...scan(texts, (approval ?? DEFAULTS).amount_threshold_eur, true).patterns].some((id) => classOf(id) === "payment");
+  const threshold = (approval ?? DEFAULTS).amount_threshold_eur;
+  return texts.some(({ text }) => moneyPatterns(skeleton(boundCombining(text.slice(0, SCAN_MAX_CHARS))), threshold).some((id) => id !== "price-amount"));
 }
 
 const ordered = (found: ReadonlySet<ClassPatternId>): ClassPatternId[] => CLASS_PATTERNS.filter((p) => found.has(p));

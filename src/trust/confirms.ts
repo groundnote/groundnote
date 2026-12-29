@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { DETAILS, type EntryKind } from "../contracts/kinds.js";
 import type { Db } from "../db/connection.js";
-import { jamieWindows, labelAtQuote, quoteFromAttachment, quoteSpan, type SpokenSegment } from "../domain/quote-check.js";
+import { jamieWindows, labelAtQuote, quoteFromAttachment, quoteStarts, type SpokenSegment } from "../domain/quote-check.js";
 import type { ScanText } from "../domain/kinds/proposal-texts.js";
 import { readingTexts, readStoredReading } from "../domain/kinds/reading.js";
 import type { StoredRow } from "../domain/kinds/stored-request.js";
+import { unknownRelationKind } from "../domain/relation-kinds.js";
 import { Day, Relation } from "../domain/schemas.js";
 import { isMediated } from "../domain/source-origin.js";
-import { dayInZone } from "../domain/time.js";
+import { dayBoundsInZone, dayInZone, isCalendarDay } from "../domain/time.js";
 import { parseEntityRef } from "../graph/ids.js";
 import { uniqueKey } from "../graph/normalize.js";
 import { charCount } from "../search/terms.js";
@@ -120,7 +121,7 @@ export function standsIn(statement: string, name: string): boolean {
 const MIN_NAME_CHARS = 3;
 
 /** `about`: the entities and the free relations, without doubles and without those the statement names beyond doubt. */
-function aboutOf(row: VersionRow, refs: readonly string[], names: EntityNames): (string | undefined)[] {
+function aboutOf(row: VersionRow, stored: readonly Relation[], refs: readonly string[], names: EntityNames): (string | undefined)[] {
   const said = (name: string): boolean => charCount(name) >= MIN_NAME_CHARS && standsIn(row.statement, name);
   const ofEntity = (ref: string): (string | undefined)[] => {
     const entity = names.of(ref);
@@ -130,7 +131,7 @@ function aboutOf(row: VersionRow, refs: readonly string[], names: EntityNames): 
     if (!admissible([name])) return [undefined];
     return names.bearing(name) <= 1 && said(name) ? [] : [name];
   };
-  const relations = z.array(Relation).parse(JSON.parse(row.relations)).flatMap(({ name, ref }) => {
+  const relations = stored.flatMap(({ name, ref }) => {
     if (ref === null) return ofName(name);
     // A reader gets the ref: a number of the asker's, an IBAN, or an entity spelt so that nothing resolves it.
     if (parseEntityRef(ref) === null) return [undefined];
@@ -157,6 +158,14 @@ export type ConfirmsReader = (ruleId: string, version: number) => Confirms | nul
 /** Whether the policy's payment check finds something in these texts; handed in, since this layer reads no policy. */
 export type PaymentCheck = (texts: readonly ScanText[]) => boolean;
 
+/** What the rule goes by besides the store. */
+export interface ConfirmsRules {
+  zone: string;
+  /** `graph.relation_kinds`: nothing else holds the kinds the extraction files against it. */
+  relationKinds: readonly string[];
+  namesPayment: PaymentCheck;
+}
+
 /** The texts a reader or the search gets and a front end does not (`VERSION_FATES`), also of reading fields only partly there. */
 function unseenTexts(row: Pick<StoredRow, "keywords" | "reading">): ScanText[] {
   const keywords = (JSON.parse(row.keywords) as string[]).map((text) => ({ field: "keywords", text }));
@@ -168,7 +177,7 @@ function unseenTexts(row: Pick<StoredRow, "keywords" | "reading">): ScanText[] {
  * holds the scope's entity names and the segments of each source it met. Fail closed: what `Confirms` does not admit (a
  * name nobody may see, a sixth one, one that is too long) is not shown shortened, it goes to the page.
  */
-export function confirmsReader(db: Db, zone: string, namesPayment: PaymentCheck): ConfirmsReader {
+export function confirmsReader(db: Db, { zone, relationKinds, namesPayment }: ConfirmsRules): ConfirmsReader {
   const names = entityNames(db);
   const label: LabelOf = (ref) => names.of(ref)?.label;
   const segments = segmentReader(db);
@@ -176,8 +185,6 @@ export function confirmsReader(db: Db, zone: string, namesPayment: PaymentCheck)
   /** The speaker to show; undefined where the source names another one at the quote. */
   const speakerOf = (row: VersionRow): string | null | undefined => {
     if (row.speaker === null) return null;
-    // An attachment has no speaker (`segmentsOf`): what a document says is not the word of who forwarded it.
-    if (row.source_kind === "mail" && quoteFromAttachment(db, row.source_id, row.quote)) return undefined;
     const stored = segments(row.source_id);
     if (stored.length > 0) {
       const window = row.source_kind === "jamie" ? (jamieWindows(stored)(row.timestamp_s ?? 0)?.core ?? []) : stored;
@@ -196,7 +203,12 @@ export function confirmsReader(db: Db, zone: string, namesPayment: PaymentCheck)
     if (row?.valid_until !== null) return null;
     // The caller of a mediated source stated its sender, date and speakers; nothing here could tell them from fetched ones.
     if (isMediated({ kind: row.source_kind, feeder: row.feeder }) || !isLinkOfSource(db, row)) return null;
-    if (!isDayOfSource(db, row, segments(row.source_id), zone)) return null;
+    if (!isDayOfSource(db, row, () => segments(row.source_id), zone)) return null;
+    // A document is not the word of who forwarded it, and a front end names only the sender of the mail.
+    if (row.source_kind === "mail" && quoteFromAttachment(db, row.source_id, row.quote)) return null;
+    const relations = z.array(Relation).parse(JSON.parse(row.relations));
+    // A reader gets the kind, and no front end shows it.
+    if (unknownRelationKind(relations, relationKinds) !== undefined) return null;
     if (namesPayment(unseenTexts(row))) return null;
     const kind = TELL[row.kind]?.(row.details === null ? null : JSON.parse(row.details), label, zone) ?? null;
     if (kind === null) return null;
@@ -204,7 +216,7 @@ export function confirmsReader(db: Db, zone: string, namesPayment: PaymentCheck)
     const confirms = Confirms.safeParse({
       ...kind.own,
       kind: row.kind,
-      about: aboutOf(row, kind.about ?? [], names),
+      about: aboutOf(row, relations, kind.about ?? [], names),
       speaker: speakerOf(row),
       valid_from: usual ? null : row.valid_from,
       expires_on: row.expires_on,
@@ -223,26 +235,35 @@ function isLinkOfSource(db: Db, row: Pick<VersionRow, "source_id" | "source_link
   );
 }
 
+/** The day an instant falls on, as milliseconds; null at either end of the calendar, where it has no four digits or no next day. */
+function dayAround(instant: string, zone: string): { start: number; end: number } | null {
+  const day = dayInZone(new Date(instant), zone);
+  if (!isCalendarDay(day) || day === "9999-12-31") return null;
+  const { start, end } = dayBoundsInZone(day, zone);
+  return { start: start.getTime(), end: end.getTime() };
+}
+
+/** The seconds after the date of the source at which the statement was made, one for each place it may stand. */
+function secondsOf(row: VersionRow, segments: readonly SpokenSegment[]): number[] {
+  if (row.timestamp_s !== null) return [row.timestamp_s];
+  if (segments.every((s) => s.start_s === 0)) return [0];
+  const starts = quoteStarts(segments, row.quote);
+  return [...new Set(segments.filter((s) => starts.has(s.n)).map((s) => s.start_s))];
+}
+
 /**
  * Whether `said_at` falls on the day of the place quoted, by the date of any version of the source: else an old mail would
  * come back as said today. A meeting's place is the second the version names, which the quote check bound to the quote; in
- * a chat the quote may stand twice, so it is looked for on that day. A `manual` source has no date of its own.
+ * a chat the quote may stand twice, so each of its places counts. A `manual` source has no date of its own. The day is
+ * worked out once and compared as milliseconds: a source may have hundreds of versions, and seconds no date can hold.
  */
-function isDayOfSource(db: Db, row: VersionRow, segments: readonly SpokenSegment[], zone: string): boolean {
+function isDayOfSource(db: Db, row: VersionRow, segments: () => readonly SpokenSegment[], zone: string): boolean {
   if (row.source_kind === "manual") return true;
+  const day = dayAround(row.said_at, zone);
+  if (day === null) return false;
+  const seconds = secondsOf(row, row.timestamp_s === null ? segments() : []);
   const dates = db.prepare("SELECT occurred_at FROM source WHERE id = @id UNION SELECT occurred_at FROM source_version WHERE source_id = @id").pluck().all({ id: row.source_id }) as string[];
-  const day = dayInZone(new Date(row.said_at), zone);
-  return dates.some((date) => {
-    const dayAfter = (seconds: number): string => dayInZone(new Date(Date.parse(date) + seconds * 1000), zone);
-    if (row.timestamp_s !== null) return dayAfter(row.timestamp_s) === day;
-    if (dayAfter(0) === day && segments.every((s) => s.start_s === 0)) return true;
-    const from = segments.findIndex((s) => dayAfter(s.start_s) === day);
-    if (from < 0) return false;
-    const rest = segments.slice(from);
-    const first = quoteSpan(rest, row.quote)?.first;
-    const place = rest.find((s) => s.n === first);
-    return place !== undefined && dayAfter(place.start_s) === day;
-  });
+  return dates.map((date) => Date.parse(date)).some((date) => seconds.some((s) => date + s * 1000 >= day.start && date + s * 1000 < day.end));
 }
 
 function segmentReader(db: Db): (sourceId: string) => readonly SpokenSegment[] {

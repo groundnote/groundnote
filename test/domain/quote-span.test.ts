@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { allSegments, chatContext, normalizeQuote, quoteSpan, type WindowSegment } from "../../src/domain/quote-check.js";
+import { allSegments, chatContext, normalizeQuote, quoteSpan, quoteStarts, type WindowSegment } from "../../src/domain/quote-check.js";
 import { quoteFound } from "./quote-evidence.js";
 
 const segs = (...texts: string[]): WindowSegment[] => texts.map((text, i) => ({ n: i + 1, start_s: i, text }));
@@ -78,5 +78,30 @@ describe("quoteSpan", () => {
     expect(chatContext(segs(...texts), LONG).map((s) => s.n)).toEqual([6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
     expect(chatContext(segs(LONG, "b"), LONG).map((s) => s.n)).toEqual([1, 2]);
     expect(chatContext(segs("nichts davon"), LONG)).toEqual([]);
+  });
+});
+
+describe("quoteStarts", () => {
+  it("names the segment each place of the quote starts in, also over a segment end and for a word cut at a line end", () => {
+    expect([...quoteStarts(segs(LONG, "Pause", `Nein: ${LONG}`, "bei den schwarzen Haken", "erst die Lieferzeit abfragen"), LONG)]).toEqual([1, 3, 4]);
+    expect([...quoteStarts(segs("Hallo", "bei den schwar-\nzen Haken erst die Lieferzeit abfragen", LONG), LONG)].sort()).toEqual([2, 3]);
+    expect([...quoteStarts(segs(`${LONG} ${LONG}`), LONG)]).toEqual([1]);
+    expect([...quoteStarts(segs("nichts davon"), LONG)]).toEqual([]);
+    expect([...quoteStarts([], LONG)]).toEqual([]);
+  });
+
+  it("has a place from a segment on exactly where the quote is found in the segments from there on", () => {
+    const piece = fc.constantFrom(LONG, "bei den schwarzen Haken", "erst die Lieferzeit abfragen", "bei den schwar-\nzen Haken", "...", "Pause", `${LONG}, ${LONG}`);
+    fc.assert(
+      fc.property(fc.array(piece, { maxLength: 8 }), (texts) => {
+        const segments = segs(...texts);
+        const starts = quoteStarts(segments, LONG);
+        for (let from = 0; from <= segments.length; from++) {
+          const first = quoteSpan(segments.slice(from), LONG)?.first;
+          expect([...starts].some((n) => n > from)).toBe(first !== undefined);
+          if (first !== undefined) expect(starts.has(first)).toBe(true);
+        }
+      }),
+    );
   });
 });

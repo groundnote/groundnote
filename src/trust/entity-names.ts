@@ -23,7 +23,7 @@ export interface EntityName {
 }
 
 export interface EntityNames {
-  /** Undefined where nothing may be shown: the entity is missing or erased, or its name or path is not {@link admissible}. */
+  /** Undefined where nothing may be shown: the entity, or the version the ref names, is missing or erased, or its name or path is not {@link admissible}. */
   of(ref: string): EntityName | undefined;
   /** How many entities of the scope bear this name, what the eye cannot tell apart counting as the same. */
   bearing(name: string): number;
@@ -68,7 +68,7 @@ export function entityNames(db: Db): EntityNames {
   return {
     of(ref) {
       const stored = parseEntityRef(ref);
-      if (stored === null) return undefined;
+      if (stored === null || !hasVersion(db, stored)) return undefined;
       const current = currentOf(entityRef(stored.id));
       const id = parseEntityRef(current)?.id;
       if (id === undefined || erased(entityRef(stored.id)) || erased(current)) return undefined;
@@ -85,6 +85,11 @@ export function entityNames(db: Db): EntityNames {
     },
     bearing: (name) => bearersOf(name).size,
   };
+}
+
+/** The version of a ref is a free number: one the entity never had may as well be an account. */
+function hasVersion(db: Db, { id, version }: { id: string; version: number | null }): boolean {
+  return version === null || db.prepare("SELECT 1 FROM entity_version WHERE id = ? AND version = ?").get(id, version) !== undefined;
 }
 
 function ancestorsKept(db: Db, id: string): boolean {

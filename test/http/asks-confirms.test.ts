@@ -20,7 +20,9 @@ afterEach(closeAsks);
 
 const AT = "2026-11-05T10:00:00Z";
 const NONE = { about: [], speaker: null, valid_from: null, expires_on: null };
-const relations = (...list: { name: string; ref?: string }[]): string => JSON.stringify(list.map(({ name, ref }) => ({ kind: "customer", name, ref: ref ?? null })));
+const relations = (...list: { name: string; ref?: string; kind?: string }[]): string => JSON.stringify(list.map(({ name, ref, kind }) => ({ kind: kind ?? "customer", name, ref: ref ?? null })));
+/** What a reader made for one check goes by; it finds no payment data. */
+const PLAIN = { zone: "Europe/Berlin", relationKinds: ["customer"], namesPayment: () => false };
 
 /** Statement 1 with its ask; without relations unless `fields` has some. */
 async function asked(setup: (db: Db) => Row, statement = "Wir melden uns zum Angebot."): Promise<{ t: AsksFixture; id: number }> {
@@ -63,6 +65,22 @@ const IBAN = "DE89 3704 0044 0532 0130 00";
 function mail(db: Db, more: Row = {}): Row {
   insert(db, "source", jamieSource({ id: "mail:<one@example.org>", kind: "mail", sender: "bo@example.org", excerpt: QUOTE, ...more }));
   return { source_id: "mail:<one@example.org>", timestamp_s: null };
+}
+/** The mail with the quote in an attachment, and in its own text as well unless `excerpt` leaves it out. */
+function attached(db: Db, excerpt: string): Row {
+  const fields = mail(db, { excerpt });
+  insert(db, "source_attachment", { source_id: fields.source_id ?? null, n: 1, filename: "brief.pdf", media_type: "application/pdf", size: 3, external: null, text: `Sehr geehrte Damen,\n${QUOTE}`, text_origin: "ocr" });
+  return fields;
+}
+/** What the extraction files from segment `n` of a stored source, as the columns of a version. */
+function extracted(db: Db, sourceId: string, n: number, more: Record<string, unknown> = {}): Row {
+  const version = readSourceVersion(db, sourceId, 1);
+  if (version === undefined) throw new Error(sourceId);
+  const entry = ExtractedEntry.parse({ kind: "note", details: null, statement: "Wir melden uns zum Angebot.", segment: n, quote: QUOTE, relations: [], keywords: [], valid_from: null, valid_until: null, supersedes: null, corroborates: [], answers: [], motivated_by: [], fulfils: [], reading: { context: "Bestellungen von Haken", questions: [{ lang: "de", text: "Wie lange?" }, { lang: "en", text: "How long?" }], applies_when: "Bei jeder Bestellung" }, ...more });
+  const made = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1 }, new Map());
+  if (!made.ok) throw new Error(made.code);
+  const { body, source } = made.proposal;
+  return { kind: body.kind, statement: body.statement, source_id: source.id, quote: source.quote, timestamp_s: sourceId.startsWith("jamie:") ? (source.timestamp_s ?? null) : null, said_at: body.said_at, speaker: body.speaker, valid_from: body.valid_from, relations: JSON.stringify(body.relations) };
 }
 /** A chat day from 21:00 in Berlin on, a segment every 75 minutes: the third stands after midnight. */
 function chat(db: Db, texts: readonly string[]): Row {
@@ -260,11 +278,35 @@ describe("G3: only the approval page decides what a front end cannot show in ful
     ["G11: a mail of 2019 filed as said today", (db) => ({ ...mail(db, { occurred_at: "2019-03-12T09:00:00Z" }), said_at: "2026-11-05T12:00:00Z", valid_from: "2026-11-05" })],
     ["G11: a meeting filed as said on another day", () => ({ said_at: "2026-03-13T09:02:00Z", valid_from: "2026-03-13" })],
     ["G11: a chat filed as said after midnight, quoted before it", (db) => ({ ...chat(db, ["Guten Abend zusammen.", QUOTE, "Gute Nacht."]), said_at: "2026-03-12T23:30:00Z" })],
-    ["a speaker for words out of an attachment", (db) => {
-      const fields = mail(db, { excerpt: "Siehe Anhang, viele Grüße" });
-      insert(db, "source_attachment", { source_id: fields.source_id ?? null, n: 1, filename: "brief.pdf", media_type: "application/pdf", size: 3, external: null, text: `Sehr geehrte Damen,\n${QUOTE}`, text_origin: "ocr" });
-      return { ...fields, speaker: "bo@example.org" };
+    ["words out of an attachment with the sender as speaker", (db) => ({ ...attached(db, "Siehe Anhang, viele Grüße"), speaker: "bo@example.org" })],
+    ["words out of an attachment without a speaker", (db) => attached(db, "Siehe Anhang, viele Grüße")],
+    ["a place so far into the recording that it has no day", (db) => {
+      segment(db, 1, null, QUOTE, Number.MAX_SAFE_INTEGER);
+      return { timestamp_s: Number.MAX_SAFE_INTEGER };
     }],
+    ["a place so far into a chat day that it has no day", (db) => {
+      const fields = chat(db, ["Guten Abend zusammen."]);
+      insert(db, "source_segment", { source_id: "chat:one:1", n: 2, start_s: Number.MAX_SAFE_INTEGER, speaker: "Eva Muster", text: QUOTE });
+      return { ...fields, said_at: "2026-03-12T21:00:00Z" };
+    }],
+    ["a day past the last one of the calendar", () => ({ said_at: "9999-12-31T23:30:00Z" })],
+    ["the last day of the calendar", () => ({ said_at: "9999-12-31T09:00:00Z" })],
+    ["a day before the first one written with four digits", () => ({ said_at: "0001-01-01T09:00:00Z" })],
+    ["G14: a relation whose kind holds an account", () => ({ relations: relations({ kind: "iban_de89370400440532013000", name: "Nord" }) })],
+    ["G14: a relation whose kind says something", () => ({ relations: relations({ kind: "gekuendigt", name: "Nord" }) })],
+    ["G14: a second relation of a kind not configured", () => ({ relations: relations({ name: "Nord" }, { kind: "gekuendigt", name: "Süd" }) })],
+    ["G14: a kind not configured on a relation the statement names", () => ({ statement: "Nord meldet sich zum Angebot.", relations: relations({ kind: "gekuendigt", name: "Nord" }) })],
+    ["G14: a kind not configured on an entity", (db) => ({ relations: relations({ kind: "gekuendigt", name: "Nord", ref: person(db, "Nord") }) })],
+    ...["iban_de89370400440532013000", "gekuendigt"].map((kind): [string, (db: Db) => Row] => [`G14: a relation the extraction calls ${kind}`, (db) => {
+      segment(db, 1, null, QUOTE);
+      return extracted(db, "jamie:m1", 1, { relations: [{ kind, name: "Nord", ref: null }] });
+    }]),
+    ["G14: a version of an entity that is an account number", (db) => ({ relations: relations({ name: "Nord", ref: `${person(db, "Nord")}@370400440532013000` }) })],
+    ["G14: the version after the last one, on an entity the statement names", (db) => ({ statement: "Nord meldet sich zum Angebot.", relations: relations({ name: "Nord", ref: `${person(db, "Nord")}@2` }) })],
+    ["G15: an amount only in the keywords", () => ({ keywords: JSON.stringify(["rechnung", "12.500 Euro"]) })],
+    ["G15: a BIC only in the keywords", () => ({ keywords: JSON.stringify(["BIC COBADEFFXXX"]) })],
+    ["G15: an account number only in the keywords", () => ({ keywords: JSON.stringify(["Konto 532013000"]) })],
+    ["G15: an amount only in the reading fields", () => ({ reading: JSON.stringify({ context: null, questions: null, applies_when: { value: "Bei Rechnungen über 12.500 Euro", origin: "extractor" } }) })],
     ["G12: a relation whose name compares as nothing", () => ({ relations: relations({ name: "\uFF9E  " }) })],
     ["an entity the scope does not have", () => commitment("entity/acme-e0099")],
     ["a path over 200 characters", (db) => {
@@ -282,7 +324,7 @@ describe("G3: only the approval page decides what a front end cannot show in ful
     const ended = { rule_id: idOf(1), relations: "[]", status: "superseded", valid_until: "2026-12-31" };
     insert(t.db, "rule_version", version({ ...ended, version: 2, status: "confirmed", valid_until: null, reason: "confirmed", changed_by: "person:1" }));
     insert(t.db, "rule_version", version({ ...ended, version: 3, reason: "revoked", changed_by: "person:1" }));
-    const read = confirmsReader(t.db, "Europe/Berlin", () => false);
+    const read = confirmsReader(t.db, PLAIN);
     expect(read(idOf(1), 2)).toEqual({ ...NONE, kind: "rule" });
     expect(read(idOf(1), 3)).toBeNull();
   });
@@ -325,27 +367,90 @@ describe("G10 to G12: what stays answerable beside it", () => {
       insert(t.db, "source", jamieSource({ id, kind, occurred_at: "2026-03-12T19:10:00Z", sender: null, excerpt: kind === "mail" ? texts.join("\n\n") : null }));
       if (kind !== "mail") texts.forEach((text, i) => insert(t.db, "source_segment", { source_id: id, n: i + 1, start_s: i * step, speaker: "Eva Muster", text }));
     }
-    const read = confirmsReader(t.db, "Europe/Berlin", () => false);
+    const read = confirmsReader(t.db, PLAIN);
     let seq = 0;
     for (const id of ["jamie:long", "chat:one:1", "mail:<one@example.org>"]) {
       const version = readSourceVersion(t.db, id, 1);
-      if (version === undefined) throw new Error(id);
-      const segments = segmentsOf(version);
+      const segments = version === undefined ? [] : segmentsOf(version);
       expect(segments).toHaveLength(texts.length);
       for (const { n } of segments) {
-        const entry = ExtractedEntry.parse({ kind: "note", details: null, statement: "Wir melden uns zum Angebot.", segment: n, quote: QUOTE, relations: [], keywords: [], valid_from: null, valid_until: null, supersedes: null, corroborates: [], answers: [], motivated_by: [], fulfils: [], reading: { context: "Bestellungen von Haken", questions: [{ lang: "de", text: "Wie lange?" }, { lang: "en", text: "How long?" }], applies_when: "Bei jeder Bestellung" } });
-        const made = prepareProposal({ scope: "acme", version, segments, zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1 }, new Map());
-        if (!made.ok) throw new Error(made.code);
-        const { body, source } = made.proposal;
-        propose(t.db, ++seq, { fields: { kind: body.kind, statement: body.statement, source_id: source.id, quote: source.quote, timestamp_s: id.startsWith("jamie:") ? (source.timestamp_s ?? null) : null, said_at: body.said_at, speaker: body.speaker, valid_from: body.valid_from, relations: "[]" } });
+        propose(t.db, ++seq, { fields: extracted(t.db, id, n) });
         expect(read(idOf(seq), 1), `${id} segment ${String(n)}`).toMatchObject({ kind: "note", valid_from: null });
       }
     }
   });
 
+  it.each(["yes", "no"] as const)("G14: a configured kind and a version the entity has are answered with %s", async (answer) => {
+    const setups: ((db: Db) => Row)[] = [
+      () => ({ relations: relations({ name: "Nord" }) }),
+      (db) => {
+        segment(db, 1, null, QUOTE);
+        return extracted(db, "jamie:m1", 1, { relations: [{ kind: "customer", name: "Nord", ref: null }] });
+      },
+      (db) => ({ relations: relations({ name: "Nord", ref: `${person(db, "Nord")}@1` }) }),
+      (db) => {
+        const nord = person(db, "Nord");
+        change(db, nord, { name: "Nord" });
+        return { relations: relations({ name: "Nord", ref: `${nord}@2` }) };
+      },
+    ];
+    for (const setup of setups) {
+      const { t, id } = await asked(setup);
+      expect(await item(t)).toMatchObject({ confirms: { about: ["Nord"] }, decidable: true });
+      expect((await t.answer(id, refOf(1), answer)).status).toBe(200);
+    }
+  });
+
+  it("G14: the kinds are those of this instance", async () => {
+    const { t } = await asked(() => ({ relations: relations({ kind: "hersteller", name: "Nord" }) }));
+    const answerable = (kinds: string[]): boolean | undefined => recentAsks(t.db, 5, { zone: "Europe/Berlin", graph: { relation_kinds: kinds } }).asks[0]?.answerable;
+    expect([answerable(["customer"]), answerable(["customer", "hersteller"])]).toEqual([false, true]);
+  });
+
+  it.each(["yes", "no"] as const)("G15: words about money, and an amount below the threshold, in what is not shown are answered with %s", async (answer) => {
+    const t = await asksApp();
+    const reading = { context: { value: "Die Rechnung geht vom Konto ab, Zahlung per Lastschrift", origin: "extractor" }, questions: null, applies_when: null };
+    propose(t.db, 1, { exceptions: ["payment"], fields: { statement: "Wir melden uns zum Angebot.", relations: "[]", keywords: JSON.stringify(["rechnung", "konto", "überweisung", "25 Euro"]), reading: JSON.stringify(reading) } });
+    const id = ask(t.db, 1);
+    expect(await item(t)).toMatchObject({ confirms: { kind: "rule" }, decidable: true });
+    expect((await t.answer(id, refOf(1), answer)).status).toBe(200);
+  });
+
+  it("words that stand in the mail as well as in its attachment are the mail's", async () => {
+    expect(await confirmsOf((db) => ({ ...attached(db, QUOTE), speaker: "bo@example.org" }))).toMatchObject({ kind: "rule", speaker: null });
+  });
+
+  it("one place without a day leaves the rest of the list as it is", async () => {
+    const { t } = await asked((db) => {
+      segment(db, 1, null, QUOTE, Number.MAX_SAFE_INTEGER);
+      return { timestamp_s: Number.MAX_SAFE_INTEGER };
+    });
+    insert(t.db, "source", jamieSource({ id: "jamie:m2" }));
+    propose(t.db, 2, { fields: { source_id: "jamie:m2", relations: "[]" } });
+    ask(t.db, 2);
+    const { status, body } = await t.list();
+    expect(status).toBe(200);
+    expect(AsksOut.parse(body).items.map(({ ref, decidable }) => [ref, decidable])).toEqual([[refOf(2), true], [refOf(1), false]]);
+  });
+
+  it("a place is looked for in the date of every version, and on every place the quote stands", async () => {
+    // Versions a day apart, none of the day the statement names; the last one moves the third place onto it.
+    const { t } = await asked((db) => {
+      const fields = chat(db, [QUOTE, "Guten Abend zusammen.", `Wie gesagt, ${QUOTE}`]);
+      for (let v = 2; v <= 200; v++) {
+        insert(db, "source_version", { source_id: "chat:one:1", version: v, title: "Weekly", occurred_at: v === 200 ? "2026-07-01T20:00:00Z" : `2026-0${String(4 + (v % 2))}-${String(10 + (v % 19))}T08:00:00Z`, sender: null, link: null, excerpt: null, fulltext_sha256: "c".repeat(64), changes: '["occurred_at"]', fetched_at: AT, feeder: "service:1" });
+      }
+      for (const [n, start, text] of [[1, 0, QUOTE], [2, 5400, "Guten Abend zusammen."], [3, 10_800, `Wie gesagt, ${QUOTE}`]] as const) {
+        insert(db, "source_version_segment", { source_id: "chat:one:1", version: 200, n, start_s: start, speaker: "Eva Muster", text });
+      }
+      return { ...fields, said_at: "2026-07-01T23:00:00Z", valid_from: "2026-07-02" };
+    });
+    expect(await item(t)).toMatchObject({ confirms: { valid_from: null }, decidable: true });
+  });
+
   it("G12: the list ends, whatever a relation is called", async () => {
     const { t } = await asked(() => ({ relations: relations({ name: "\uFF9E  " }) }));
-    const { asks } = within(5000, () => recentAsks(t.db, 5, { zone: "Europe/Berlin" }));
+    const { asks } = within(5000, () => recentAsks(t.db, 5, { zone: "Europe/Berlin", graph: { relation_kinds: ["customer"] } }));
     expect(asks).toMatchObject([{ confirms: null, answerable: false }]);
   });
 });

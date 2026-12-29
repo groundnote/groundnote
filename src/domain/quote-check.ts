@@ -231,6 +231,27 @@ export function quoteSpan(segments: readonly WindowSegment[], quote: string): Sp
 }
 
 /**
+ * The `n` of every segment a place of the quote starts in, each segment read as `quoteSpan` reads it. A place the budget
+ * no longer reaches is missing.
+ */
+export function quoteStarts(segments: readonly WindowSegment[], quote: string): Set<number> {
+  const budget: WorkBudget = { left: MAX_PROBE_CHARS };
+  const starts = new Set<number>();
+  for (const form of SEGMENT_READINGS.keys()) {
+    const reading = joinedReading(segments, form);
+    for (const w of wantedReadings(quote)) {
+      const pattern = searchPattern(w);
+      let end = endOfMatch(reading.joined, pattern, budget, reading.decoded);
+      while (end >= 0) {
+        starts.add(partAt(reading, end - w.length));
+        end = endOfMatch(reading.joined, pattern, budget, reading.decoded, end - w.length + 1);
+      }
+    }
+  }
+  return starts;
+}
+
+/**
  * Who says the quote: the speaker label of the first segment it touches (docs/feeders.md §13.2), null for a segment
  * without one; null when the quote stands in none of them.
  */

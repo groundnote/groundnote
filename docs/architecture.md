@@ -11477,26 +11477,30 @@ const Confirms = z.discriminatedUnion("kind", [
 
 Entities (`src/trust/entity-names.ts`) appear under today's name, with their path while another entity bears the same
 one; a merged one counts as what it went into, an archived one as before. `confirms` is null, so only the page decides,
-where a front end cannot show all: a `resolution`; `key` or `value` set; a mediated source (`isMediated`); a `source_link`
-that no version of the source had; a `speaker` other than the one the source names at the quote, if it has segments, or
-any for a quote that stands only in an attachment; a `said_at` on another day (zone) than the place quoted, or than the
-source where it has no segments, by the date of every version of the source (a `manual` one has none); a relation whose
-`ref` is not the ref of an entity, also one misspelt: a reader gets it, and it may be a customer or account number;
-`keywords` or `reading` in which the policy's payment check finds something (`namesPayment`); `valid_until` set; a
-commitment or question no longer open, or a commitment handed off (`handoff`); more than five names in a list or one over
-200 characters; an entity that is missing or erased; a name that cannot be shown for certain: another entity of the same
-name with the same path, an erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a
-combining mark left on a letter, digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an
-instruction or a look-alike word.
+where a front end cannot show all: a `resolution`; `key` or `value` set; a mediated source (`isMediated`); a
+`source_link` that no version of the source had; a quote that stands only in an attachment, with a speaker or without: a
+front end names the sender of the mail, not the author of the document; a `speaker` other than the one the source names
+at the quote, if it has segments; a `said_at` on another day (zone) than the place quoted, or than the source where it
+has no segments, by the date of every version of the source (a `manual` one has none), or a place so far into the source
+that it has no day; a relation of a `kind` outside `graph.relation_kinds`: a reader gets it, nothing holds what the
+extraction files against that list, and an account fits into it; a relation whose `ref` is not the ref of an entity,
+also one misspelt, or names a version (`@<n>`) the entity does not have: a reader gets it, and it may be a customer or
+account number; `keywords` or `reading` with payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`,
+`pay-account`, `pay-amount`; words about money, `pay-kw`, do not count); `valid_until` set; a commitment or question no
+longer open, or a commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an
+entity that is missing or erased; a name that cannot be shown for certain: another entity of the same name with the same
+path, an erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a
+letter, digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a
+look-alike word.
 
-**No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the segments, and
-every field of a relation and of the details of each kind stands there once as shown, sent to the page or not shown on
-purpose, with the reason. A new kind or field does not compile without an entry, a new column fails
-`test/trust/told-fields.test.ts`, which also holds each entry against what the rule does. Not shown on purpose are among
-them `keywords` and `reading` without payment data, `timestamp_s`, `self_stated` and the kind of a relation, a filter of
-the search: one lower-case word of at most 30 characters, from `graph.relation_kinds` except in what the extraction files,
-which nothing holds against that list; and, outside the version, links that waited for the statement, which pass
-their own check.
+**No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the source's
+segments, attachments and participants, and every field of a relation, of the reading fields and of the details of each
+kind stands there once as shown, sent to the page or not shown on purpose, with the reason. A new kind or field does not
+compile without an entry, a new column fails `test/trust/told-fields.test.ts`, which also holds each entry against what
+the rule does. Not shown on purpose are among them `keywords` without payment data, which a reader gets as words to find
+the statement by, `reading` without them, which the search alone reads, `timestamp_s`, `self_stated` and a kind of
+relation from `graph.relation_kinds`; and, outside the version, links that waited for the statement, which pass their
+own check.
 
 **Decidable here** is one rule for reading and answering (`answerabilityOf`, `src/trust/answerable.ts`), in code and not in
 the configuration (invariant 12): the front end shows all that counts. Only the page decides what the default view holds,

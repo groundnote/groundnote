@@ -1,7 +1,7 @@
 import type { MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { keyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
-import { confirmsReader, type Confirms, type ConfirmsReader, type PaymentCheck } from "./confirms.js";
+import { confirmsReader, type Confirms, type ConfirmsReader, type ConfirmsRules } from "./confirms.js";
 import { conflictsOf, heldFromDefaultView, storedExceptions } from "./level.js";
 
 /**
@@ -44,8 +44,8 @@ export interface AnswerReading {
   confirms: ConfirmsReader;
 }
 
-export function answerReading(db: Db, zone: string, namesPayment: PaymentCheck, keyed: KeyedReader = keyedReader(db)): AnswerReading {
-  return { keyed, confirms: confirmsReader(db, zone, namesPayment) };
+export function answerReading(db: Db, rules: ConfirmsRules, keyed: KeyedReader = keyedReader(db)): AnswerReading {
+  return { keyed, confirms: confirmsReader(db, rules) };
 }
 
 /**

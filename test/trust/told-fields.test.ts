@@ -1,9 +1,12 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { DETAILS, ENTRY_KINDS } from "../../src/contracts/kinds.js";
+import { DETAILS, ENTRY_KINDS, StoredReading } from "../../src/contracts/kinds.js";
 import type { Db } from "../../src/db/connection.js";
 import { Relation } from "../../src/domain/schemas.js";
 import { AsksOut } from "../../src/http/routes/asks.js";
-import { DETAIL_FATES, RELATION_FATES, SEGMENT_FATES, SOURCE_FATES, VERSION_FATES, type Fate, type Told } from "../../src/trust/told-fields.js";
+import {
+  ATTACHMENT_FATES, DETAIL_FATES, PARTICIPANT_FATES, QUESTION_FATES, READING_FATES, RELATION_FATES, SEGMENT_FATES, SOURCE_FATES, VERSION_FATES,
+  type Fate, type Told,
+} from "../../src/trust/told-fields.js";
 import { seedEntity } from "../graph/support.js";
 import { adoptIt, askRow, asksApp, closeAsks, idOf, personDecides, propose } from "../http/asks-fixture.js";
 import { insert } from "../support/db.js";
@@ -18,11 +21,13 @@ const columns = (db: Db, table: string): string[] => (db.pragma(`table_xinfo(${t
 const named = (fates: Readonly<Record<string, Told>>): string[] => Object.keys(fates).sort();
 
 describe("G13: no field without an entry", () => {
-  it("every column of a version, of a source and of its segments", async () => {
+  it("every column of a version, of a source, and of its segments, attachments and participants", async () => {
     const { db } = await asksApp();
     expect(named(VERSION_FATES)).toEqual(columns(db, "rule_version"));
     expect(named(SOURCE_FATES)).toEqual(columns(db, "current_source"));
     expect(named(SEGMENT_FATES)).toEqual(columns(db, "current_source_segment"));
+    expect(named(ATTACHMENT_FATES)).toEqual(columns(db, "current_source_attachment"));
+    expect(named(PARTICIPANT_FATES)).toEqual(columns(db, "source_participant"));
   });
 
   it("every field of a relation and of the details of each kind", () => {
@@ -33,17 +38,34 @@ describe("G13: no field without an entry", () => {
     }
   });
 
+  it("every field of the reading, and of each question in it", () => {
+    const { context, questions, applies_when } = StoredReading.shape;
+    const shapes = { context: context.unwrap().shape, questions: questions.unwrap().shape, applies_when: applies_when.unwrap().shape };
+    expect(Object.keys(READING_FATES).sort()).toEqual(Object.keys(StoredReading.shape).sort());
+    for (const field of ["context", "questions", "applies_when"] as const) expect(named(READING_FATES[field]), field).toEqual(Object.keys(shapes[field]).sort());
+    expect(named(QUESTION_FATES)).toEqual(Object.keys(shapes.questions.value.element.shape).sort());
+  });
+
   it("one without an entry does not compile", () => {
     const { reading, ...version } = VERSION_FATES;
     const { ref, ...relation } = RELATION_FATES;
     const { due, ...commitment } = DETAIL_FATES.commitment;
+    const { applies_when, ...fields } = READING_FATES;
+    const { origin, ...context } = READING_FATES.context;
+    const { lang, ...asked } = QUESTION_FATES;
     // @ts-expect-error a column without an entry
     const noReading: typeof VERSION_FATES = version;
     // @ts-expect-error a field of a relation without an entry
     const noRef: typeof RELATION_FATES = relation;
     // @ts-expect-error a field of a kind without an entry
     const noDue: typeof DETAIL_FATES = { ...DETAIL_FATES, commitment };
-    expect([reading, ref, due, noReading, noRef, noDue].every((entry) => typeof entry === "object")).toBe(true);
+    // @ts-expect-error a field of the reading without an entry
+    const noCondition: typeof READING_FATES = fields;
+    // @ts-expect-error a part of such a field without an entry
+    const noOrigin: typeof READING_FATES = { ...READING_FATES, context };
+    // @ts-expect-error a field of a question without an entry
+    const noLang: typeof QUESTION_FATES = asked;
+    expect([reading, ref, due, applies_when, origin, lang, noReading, noRef, noDue, noCondition, noOrigin, noLang].every((entry) => typeof entry === "object")).toBe(true);
   });
 });
 
@@ -93,6 +115,24 @@ const source = (fields: Row): Pair => {
   };
   return { base: of({}), other: of(fields) };
 };
+const ATTACHED = "die neue Preisliste gilt ab dem ersten Januar für alle Kunden";
+/** The mail of `source` with one attachment that does not hold the quote. */
+const attachment = (fields: Row, versionFields: Row = {}): Pair => {
+  const of = (more: Row, columns: Row = {}): Setup => (db) => {
+    insert(db, "source", { ...MAIL, excerpt: "Guten Tag, siehe Anhang." });
+    insert(db, "source_attachment", { source_id: MAIL.id ?? null, n: 1, filename: "liste.pdf", media_type: "application/pdf", size: 3, external: null, text: ATTACHED, text_origin: "ocr", ...more });
+    return { source_id: MAIL.id ?? null, timestamp_s: null, ...columns };
+  };
+  return { base: of({}), other: of(fields, versionFields) };
+};
+const participant = (fields: Row): Pair => {
+  const of = (more: Row): Setup => (db) => {
+    insert(db, "source", MAIL);
+    insert(db, "source_participant", { source_id: MAIL.id ?? null, version: 1, n: 1, name: "Bo Beispiel", address: "bo@example.org", ...more });
+    return { source_id: MAIL.id ?? null, timestamp_s: null };
+  };
+  return { base: of({}), other: of(fields) };
+};
 /** A chat day over midnight in Berlin (23:00 UTC), quoted in its second segment. */
 const segment = (fields: Row, versionFields: Row = {}): Pair => {
   const of = (more: Row): Setup => (db) => {
@@ -103,8 +143,11 @@ const segment = (fields: Row, versionFields: Row = {}): Pair => {
   };
   return { base: of({}), other: of(fields) };
 };
-const reading = (context: string): string =>
-  JSON.stringify({ context: { value: context, origin: "extractor" }, questions: { value: [{ lang: "de", text: "Wie lange dauert es?" }], origin: "extractor" }, applies_when: { value: "Bei jeder Bestellung", origin: "extractor" } });
+const reading = (context: string, more: Record<string, unknown> = {}): string =>
+  JSON.stringify({ context: { value: context, origin: "extractor" }, questions: { value: [{ lang: "de", text: "Wie lange dauert es?" }], origin: "extractor" }, applies_when: { value: "Bei jeder Bestellung", origin: "extractor" }, ...more });
+/** The same reading twice, told apart by one of its fields. */
+const readings = (more: Record<string, unknown>): Pair => version({ reading: reading("Bestellungen von Haken", more) }, () => ({ reading: reading("Bestellungen von Haken") }));
+const by = (value: unknown, origin = "extractor"): { value: unknown; origin: string } => ({ value, origin });
 
 /** One pair for each entry; the text says why a field has none. */
 const PAIRS: Readonly<Record<string, Pair | string>> = {
@@ -138,7 +181,15 @@ const PAIRS: Readonly<Record<string, Pair | string>> = {
   "version.reason": version({ reason: "proposed otherwise" }),
   "version.changed_by": version({ changed_by: "person:7" }),
   "version.changed_at": version({ changed_at: "2026-03-13T10:00:00Z" }),
-  "relation.kind": relation(() => ({ kind: "supplier" })),
+  "reading.context.value": readings({ context: by("Nachbestellungen von Haken") }),
+  "reading.context.origin": readings({ context: by("Bestellungen von Haken", "person") }),
+  "reading.questions.value": readings({ questions: by([{ lang: "de", text: "Wann kommt es an?" }]) }),
+  "reading.questions.origin": readings({ questions: by([{ lang: "de", text: "Wie lange dauert es?" }], "person") }),
+  "reading.applies_when.value": readings({ applies_when: by("Nur bei Eilbestellungen") }),
+  "reading.applies_when.origin": readings({ applies_when: by("Bei jeder Bestellung", "person") }),
+  "reading.question.lang": readings({ questions: by([{ lang: "en", text: "Wie lange dauert es?" }]) }),
+  "reading.question.text": readings({ questions: by([{ lang: "de", text: "Wann kommt es an?" }]) }),
+  "relation.kind": relation(() => ({ kind: "gekuendigt" })),
   "relation.name": relation(() => ({ name: "Süd" })),
   "relation.ref": relation((db) => ({ ref: who(db, "Bo Beispiel") })),
   "fact.subject": detail("fact", (db) => ({ subject: who(db, "Eva Muster") })),
@@ -184,6 +235,19 @@ const PAIRS: Readonly<Record<string, Pair | string>> = {
   "source.fulltext_sha256": source({ fulltext_sha256: "c".repeat(64) }),
   "source.fetched_at": source({ fetched_at: "2026-03-13T10:00:00Z" }),
   "source.feeder": source({ feeder: "person:3" }),
+  "attachment.source_id": "`source.id`",
+  "attachment.n": "the order of the attachments, which has no other form",
+  "attachment.filename": attachment({ filename: "preise.pdf" }),
+  "attachment.media_type": attachment({ media_type: "image/png" }),
+  "attachment.size": attachment({ size: 4 }),
+  "attachment.external": attachment({ external: "paperless:7" }),
+  "attachment.text": attachment({ text: `Guten Tag,\n${QUOTE}` }),
+  "attachment.text_origin": attachment({ text_origin: "description" }),
+  "participant.source_id": "`source.id`",
+  "participant.version": "`source.version`",
+  "participant.n": "the order of the participants, which has no other form",
+  "participant.name": participant({ name: "Eva Muster" }),
+  "participant.address": participant({ address: "eva@example.org" }),
   "segment.source_id": "`source.id`",
   "segment.n": "the order of the segments, which has no other form",
   "segment.start_s": segment({ start_s: 18_000 }),
@@ -201,19 +265,27 @@ const PAGE_PAIRS: Readonly<Record<string, Pair>> = {
       return { kind: "resolution", details: JSON.stringify({ subjects: [bo], decided_by: [bo], rationale_state: "not-stated", rationale: null, rationale_quote: null, alternatives: [] }) };
     },
   },
+  "version.quote": attachment({}, { quote: ATTACHED }),
   "version.said_at": version({ said_at: "2026-04-12T09:02:00Z", valid_from: "2026-04-12" }),
   "version.speaker": segment({ speaker: "Bo Beispiel" }, { speaker: "Eva Muster" }),
   "version.relations": version({ relations: '[{"kind":"customer","name":"Nord","ref":"K-4711"}]' }),
   "version.keywords": version({ keywords: JSON.stringify(["lieferzeit", IBAN]) }),
   "version.details": detail("commitment", () => ({ state: "done" })),
   "version.reading": version({ reading: reading(`Geld an ${IBAN}`) }),
+  "reading.context.value": readings({ context: by(`Geld an ${IBAN}`) }),
+  "reading.questions.value": readings({ questions: by([{ lang: "de", text: `Geht das Geld an ${IBAN}?` }]) }),
+  "reading.applies_when.value": readings({ applies_when: by("Bei Rechnungen über 12.500 Euro") }),
+  "reading.question.text": readings({ questions: by([{ lang: "de", text: `Geht das Geld an ${IBAN}?` }]) }),
   "relation.name": relation(() => ({ name: "–––" })),
   "relation.ref": relation(() => ({ ref: "K-4711" })),
   "event.participants": detail("event", (db) => ({ participants: ["Bo", "Eva", "Ina", "Jan", "Kai", "Lea"].map((name) => who(db, `${name} Beispiel`)) })),
 };
 
 const ENTRIES: Readonly<Record<string, Told>> = Object.fromEntries(
-  Object.entries({ version: VERSION_FATES, relation: RELATION_FATES, ...DETAIL_FATES, source: SOURCE_FATES, segment: SEGMENT_FATES }).flatMap(([group, fates]) =>
+  Object.entries({
+    version: VERSION_FATES, relation: RELATION_FATES, ...DETAIL_FATES, source: SOURCE_FATES, segment: SEGMENT_FATES, attachment: ATTACHMENT_FATES, participant: PARTICIPANT_FATES,
+    "reading.context": READING_FATES.context, "reading.questions": READING_FATES.questions, "reading.applies_when": READING_FATES.applies_when, "reading.question": QUESTION_FATES,
+  }).flatMap(([group, fates]) =>
     Object.entries(fates as Readonly<Record<string, Told>>).map(([field, told]) => [`${group}.${field}`, told] as const),
   ),
 );

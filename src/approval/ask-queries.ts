@@ -212,11 +212,12 @@ interface RecentRow {
 interface Instance {
   zone: string;
   approval?: ApprovalConfig | undefined;
+  graph: { relation_kinds: readonly string[] };
 }
 
 /** What the rule for a front end reads, for the list and for the answer alike. */
 export function frontEndReading(db: Db, instance: Instance, keyed?: KeyedReader): AnswerReading {
-  return answerReading(db, instance.zone, (texts) => namesPayment(texts, instance.approval), keyed);
+  return answerReading(db, { zone: instance.zone, relationKinds: instance.graph.relation_kinds, namesPayment: (texts) => namesPayment(texts, instance.approval) }, keyed);
 }
 
 /**
