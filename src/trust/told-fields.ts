@@ -37,10 +37,10 @@ export const VERSION_FATES: Fates<keyof StoredRow | LedgerColumn> = {
   quote: { fate: "shown", why: "always; `quote_doubted` marks one the judge did not find to bear the statement", page: "it stands only in an attachment, whose author no front end names" },
   timestamp_s: { fate: "unseen", why: "the quote check bound it to within two minutes of the quote" },
   source_link: { fate: "page", why: "a link no version of the source had; one it had is told as the source's own" },
-  said_at: { fate: "shown", why: "always", page: "another day than the place quoted, or than the source where it has no segments" },
+  said_at: { fate: "shown", why: "always", page: "another day than the place quoted, or than the source where it has no segments, in the version it was filed from" },
   speaker: { fate: "shown", why: "unless it is the sender", page: "another one than the source names at the quote; with one or without, where the quote stands only in an attachment" },
   relations: { fate: "shown", why: "by RELATION_FATES", page: "by RELATION_FATES" },
-  keywords: { fate: "unseen", why: "a reader gets them (`read_rule`), as words to find it by", page: "one of them holds payment data: an account, or an amount from the threshold on" },
+  keywords: { fate: "unseen", why: "a reader gets them (`read_rule`), as words to find it by", page: "one of them holds payment data (`namesPayment`)" },
   valid_from: { fate: "shown", why: "unless it is the day it was said or happened" },
   valid_until: { fate: "page", why: "an end; the database allows one only on a statement no longer open" },
   expires_on: { fate: "shown", why: "when set" },
@@ -56,13 +56,13 @@ export const VERSION_FATES: Fates<keyof StoredRow | LedgerColumn> = {
 
 /** One entry of `relations`. */
 export const RELATION_FATES: Fates<keyof Relation> = {
-  kind: { fate: "page", why: "one outside `graph.relation_kinds`: a reader gets it, nothing holds what the extraction files against the list, and an account fits into it; one of the list is not shown" },
+  kind: { fate: "unseen", why: "one of `graph.relation_kinds`, a word the operator chose", page: "one outside the list: a reader gets it, and an account fits into it" },
   name: { fate: "shown", why: "in `about`, unless the statement names it beyond doubt", page: "a name nobody may be shown" },
   ref: { fate: "shown", why: "an entity by its name of today", page: "anything but the ref of an entity, in a version it has: a reader gets it, and it may be a customer or account number" },
 };
 
 const SEARCHED = "search alone reads it, no answer to a reader holds it";
-const PAYS = "it holds payment data: an account, or an amount from the threshold on";
+const PAYS = "it holds payment data (`namesPayment`)";
 const WRITTEN_BY: Told = { fate: "unseen", why: "who wrote the field; no answer to a reader holds it" };
 
 /** `reading`, per field. */

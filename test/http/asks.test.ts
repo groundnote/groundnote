@@ -351,7 +351,6 @@ describe("POST /v1/asks/:id/answer: refusals", () => {
     const { t, id } = await asked();
     propose(t.db, 2);
     if (replaced.cause === "expired") insert(t.db, "proposal_expiry", { seq: 1, rule_id: idOf(1), version: 1, expired_at: NOW.toISOString(), ttl_days: 30 });
-    if (replaced.cause === "source-version") insert(t.db, "rule_source_check", { rule_id: idOf(1), rule_version: 1, source_id: "jamie:m1", source_version: 1, outcome: "proposed", at: NOW.toISOString() });
     if (replaced.cause === "corroborated") {
       personDecides(t.db, 2, "confirm");
       insert(t.db, "corroboration_check", { rule_id: idOf(2), version: 1, source_id: "jamie:m1", verdict: "independent", basis: "indep-ok", checked_at: NOW.toISOString() });

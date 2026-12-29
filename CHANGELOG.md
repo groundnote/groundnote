@@ -14,9 +14,9 @@ All notable changes to this project are documented here. The format follows
   D500). Each ask names what a yes confirms besides the statement (`confirms`, such as who owes what until when) and
   whether the quote is in doubt (`quote_doubted`). What needs the approval page (a conflict, a statement that replaces
   another, a held or unclassified one, one whose fields cannot all be shown, such as a relation of a kind outside
-  `graph.relation_kinds` or a quote out of an attachment, …) is marked and answered there only. Without the block both paths
-  answer `401`. **Roll out the image before the configuration:** the `access` schema is strict, so an older image refuses
-  the key and does not start.
+  `graph.relation_kinds`, a payment target among the keywords or a quote out of an attachment, …) is marked and answered
+  there only. Without the block both paths answer `401`. **Roll out the image before the configuration:** the `access`
+  schema is strict, so an older image refuses the key and does not start.
 
 ### Changed
 

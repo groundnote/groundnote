@@ -11481,17 +11481,18 @@ where a front end cannot show all: a `resolution`; `key` or `value` set; a media
 `source_link` that no version of the source had; a quote that stands only in an attachment, with a speaker or without: a
 front end names the sender of the mail, not the author of the document; a `speaker` other than the one the source names
 at the quote, if it has segments; a `said_at` on another day (zone) than the place quoted, or than the source where it
-has no segments, by the date of every version of the source (a `manual` one has none), or a place so far into the source
-that it has no day; a relation of a `kind` outside `graph.relation_kinds`: a reader gets it, nothing holds what the
-extraction files against that list, and an account fits into it; a relation whose `ref` is not the ref of an entity,
-also one misspelt, or names a version (`@<n>`) the entity does not have: a reader gets it, and it may be a customer or
-account number; `keywords` or `reading` with payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`,
-`pay-account`, `pay-amount`; words about money, `pay-kw`, do not count); `valid_until` set; a commitment or question no
-longer open, or a commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an
-entity that is missing or erased; a name that cannot be shown for certain: another entity of the same name with the same
-path, an erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a
-letter, digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a
-look-alike word.
+has no segments, by the date and the segments of the version of the source it was filed from (`rule_source_check`,
+`proposed`; a `manual` source has no date), or a place so far into the source that it has no day; a relation of a `kind`
+outside `graph.relation_kinds`: a reader gets it, nothing holds what the extraction files against that list, and an
+account fits into it; a relation whose `ref` is not the ref of an entity, also one misspelt, or names a version (`@<n>`)
+the entity does not have: a reader gets it, and it may be a customer or account number; `keywords` or `reading` with
+payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`, `pay-account`, `pay-amount`, or in one text a
+word about money, `pay-kw`, with a place it may go to: six digits or more, also grouped and without days and times, a
+mail address or a link; the word alone does not count); `valid_until` set; a commitment or question no longer open, or a
+commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an entity that is missing
+or erased; a name that cannot be shown for certain: another entity of the same name with the same path, an erased
+ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a letter, digits of
+another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a look-alike word.
 
 **No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the source's
 segments, attachments and participants, and every field of a relation, of the reading fields and of the details of each
