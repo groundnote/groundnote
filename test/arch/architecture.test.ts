@@ -302,10 +302,9 @@ describe("architecture", () => {
 
   it("AT1c: the closure of src/structure/policy/** stays out of the person path, approval, http and mcp", () => {
     const reached = [...closure(graph, files.filter(isStructurePolicy))];
-    const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);
     const forbidden = (file: string): boolean =>
       (isStructure(file) && !isStructurePolicy(file)) ||
-      (isDecision(file) && !allowedDecision.has(file)) ||
+      isDecision(file) ||
       isApproval(file) ||
       inDir("src/http")(file) ||
       isMcp(file);
@@ -319,11 +318,13 @@ describe("architecture", () => {
     // (test/memory/kinds/state-port.test.ts).
     // §17.6 V3b: the ops socket confirms on use through attest() alone, never decide() directly (§17.9 S1).
     // §17.6 V3c: so does rule_attest, after the person's own answer in the client (AT1).
-    const stateWriters = new Set(["src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
+    // §17.6a: so does the answer to an ask from a front end, through answerAsk() alone.
+    const stateWriters = new Set(["src/http/routes/asks.ts", "src/http/routes/decision.ts", "src/domain/kinds/state-port.ts", "src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]);
     // D465: the composition root wires the discard policy (its attestation and its apply) and nothing else of the person path.
     expect((graph.get("src/main.ts") ?? []).filter(isPersonPath).sort()).toEqual(["src/decision/discard-apply.ts", "src/decision/discard-attest.ts", "src/decision/standing-discard.ts"]);
     expect(importers.filter((file) => !stateWriters.has(file) && !isApproval(file) && file !== "src/main.ts")).toEqual([]);
     expect(importers).toContain("src/http/routes/decision.ts");
+    expect((graph.get("src/http/routes/asks.ts") ?? []).filter(isPersonPath)).toEqual(["src/decision/answer-ask.ts"]);
     for (const attester of ["src/ops/app.ts", "src/mcp/tools/rule-attest.ts"]) {
       expect((graph.get(attester) ?? []).filter(isPersonPath), attester).toEqual(["src/decision/attest.ts"]);
     }
@@ -346,16 +347,8 @@ describe("architecture", () => {
       "src/feeders/ingest.ts",
       "src/mcp/tools/propose-rule.ts",
       "src/mcp/tools/rule-retract.ts",
-      // architecture.md §17.6 (V3a-1, S1): an ask's reason passes the same secret scan as rule_retract before it is stored.
-      "src/mcp/tools/rule-ask-operator.ts",
-      // docs/memory.md §12: ProposalPort is the proposal surface of extraction and agents, and the
-      // judge's window passes the same secret scan before any text leaves the server.
+      // docs/memory.md §12: ProposalPort is the proposal surface of extraction and agents.
       "src/domain/kinds/proposal-port.ts",
-      "src/domain/kinds/support-window.ts",
-      // D406: stage c scans each passage with the same patterns before page text leaves for the judge.
-      "src/search/rerank/stage-c.ts",
-      // D406, stages-b-c.md §18.3: under the measurement's probe each candidate text passes the same scan before it leaves.
-      "src/search/rerank/candidate-text.ts",
       // Package 7: the composition root builds the proposal port with its intake context and the ruleset.
       "src/memory/runtime.ts",
       // D393: the composition root runs the expiry tick, the only caller of expireProposals.
@@ -377,13 +370,10 @@ describe("architecture", () => {
       // S4: a call's discard reads the proposal again as FOLLOWED (`followedRow`).
       "src/decision/policy/trust-refresh.ts",
     ]);
-    // Structure's classifier reuses the pure secret scan only (AT1c); D434 (16.8 "note scanned"): the note of a sealed
-    // operation passes the same scan, so `src/sealed/operations.ts` may reach `secrets.ts` and its ruleset, nothing else.
-    const sealedOperations = "src/sealed/operations.ts";
-    const allowedDecision = new Set(["src/decision/policy/secrets.ts", "src/decision/policy/ruleset.ts"]);
-    expect((graph.get(sealedOperations) ?? []).filter(isPolicy)).toEqual(["src/decision/policy/secrets.ts"]);
-    expect([...closure(graph, [sealedOperations])].filter((file) => isDecision(file) && !allowedDecision.has(file))).toEqual([]);
-    expect(importers.filter((file) => file !== sealedOperations && !allowed.has(file) && !isApproval(file) && !isStructurePolicy(file))).toEqual([]);
+    // D500: the secret scan everyone shares is a leaf of src/security/**, so no one reaches the policy for it any more
+    // (structure's classifier, stage c, the judge's window, an ask's reason, the note of a sealed operation).
+    expect([...closure(graph, ["src/sealed/operations.ts"])].filter(isDecision)).toEqual([]);
+    expect(importers.filter((file) => !allowed.has(file) && !isApproval(file))).toEqual([]);
     expect(importers).toEqual(expect.arrayContaining(["src/feeders/caller-source.ts", "src/domain/kinds/proposal-port.ts"]));
     // Package 7: both agent surfaces reach intake through the proposal port, which adds the hold of quote support.
     for (const surface of ["src/http/routes/proposals.ts", "src/mcp/tools/propose-rule.ts"]) {
@@ -705,7 +695,7 @@ describe("architecture", () => {
     const reached = [...closure(staticGraph, cliRoots)];
     expect(reached.filter(inDir("src/feeders")).sort()).toEqual(["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"]);
     const parsers = [...closure(staticGraph, ["src/feeders/jamie-transcript.ts", "src/feeders/mail-parse.ts"])].filter((file) => !file.startsWith("src/feeders/"));
-    const schemaModules = /^src\/(?:config\/(?:approval|channels|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
+    const schemaModules = /^src\/(?:config\/(?:approval|channels|delegate|errors|feeders|file|lexical|memory\/\w+|scope-name|sealed)|domain\/(?:ids|schemas|source-schemas|time)|graph\/(?:config|ids)|search\/lexical\/options|security\/combining|text\/skeleton)\.ts$/;
     expect(parsers.filter((file) => !schemaModules.test(file))).toEqual([]);
     expect(CLI_ROUTES.feedersStatus).toEqual({ method: "GET", path: "/ops/feeders", channel: "ops" });
     expect(CLI_ROUTES.sourceRefresh).toEqual({ method: "POST", path: "/ops/sources/:scope/:id/refresh", channel: "ops" });
@@ -729,15 +719,18 @@ describe("architecture", () => {
       target === "src/search/duplicates.ts" ||
       target === "src/security/injection-signals.ts" ||
       target === "src/security/combining.ts" ||
+      target === "src/security/secret-patterns.ts" ||
       [policy("ruleset"), policy("iban"), policy("amount"), policy("digits"), policy("sender"), policy("one-off")].includes(target);
     const cut: Record<string, (target: string) => boolean> = {
       "src/text/skeleton.ts": only(),
-      [policy("ruleset")]: only("src/text/skeleton.ts"),
+      "src/text/scan.ts": only(),
+      "src/security/secret-patterns.ts": only("src/text/scan.ts"),
+      "src/security/secrets.ts": only("src/security/secret-patterns.ts", "src/text/scan.ts", "src/text/skeleton.ts"),
+      [policy("ruleset")]: only("src/security/secret-patterns.ts", "src/text/scan.ts", "src/text/skeleton.ts"),
       [policy("iban")]: only(policy("ruleset")),
       [policy("amount")]: only(policy("ruleset")),
       [policy("digits")]: only(policy("ruleset")),
       [policy("one-off")]: only(policy("ruleset")),
-      [policy("secrets")]: only(policy("ruleset")),
       // D494: the mediated origin is a leaf the sender rule, the search heads and the provenance share.
       "src/domain/source-origin.ts": only(),
       [policy("sender")]: only("src/config/approval.ts", "src/domain/source-origin.ts", policy("ruleset")),
@@ -751,7 +744,8 @@ describe("architecture", () => {
         // D458: row 4b reads the sample brake, a reader of the trust layer.
         target === "src/trust/sample.ts" ||
         target === "src/config/feeders.ts" ||
-        [policy("classify"), policy("resolve"), policy("adopt"), policy("secrets")].includes(target),
+        target === "src/security/secrets.ts" ||
+        [policy("classify"), policy("resolve"), policy("adopt")].includes(target),
       [policy("source-refresh")]: (target: string): boolean =>
         classifyMay(target) ||
         target === "src/log.ts" ||
@@ -759,7 +753,8 @@ describe("architecture", () => {
         target === "src/db/passages.ts" ||
         target === "src/graph/links.ts" ||
         target === "src/trust/sample.ts" ||
-        [policy("classify"), policy("resolve"), policy("adopt"), policy("intake"), policy("secrets")].includes(target),
+        target === "src/security/secrets.ts" ||
+        [policy("classify"), policy("resolve"), policy("adopt"), policy("intake")].includes(target),
     };
     for (const [file, allowed] of Object.entries(cut)) {
       expect(files, file).toContain(file);

@@ -83,6 +83,12 @@ describe("approval pages", () => {
     expect(page).toContain("&lt;img src=x onerror=&quot;alert(2)&quot;&gt; and &lt;/blockquote&gt;&lt;script&gt;q()&lt;/script&gt;");
   });
 
+  it("shows the id a relation carries beside its name, escaped: a reader gets it once the statement is confirmed", async () => {
+    const s = await setup();
+    const id = await s.propose({ relations: [{ kind: "customer", name: "Nord", ref: "K-4711 <b>" }, { kind: "customer", name: "Süd", ref: null }] });
+    expect(await (await s.get(`/approval/rules/${id}`)).text()).toContain("<dt>About</dt><dd>customer: Nord (K-4711 &lt;b&gt;), customer: Süd</dd>");
+  });
+
   it("shows the quote with its minute link, the excerpt and forms carrying version and CSRF token", async () => {
     const s = await setup();
     const id = await s.propose();

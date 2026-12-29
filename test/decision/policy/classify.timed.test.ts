@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   textPatterns,
 } from "../../../src/decision/policy/classify.js";
-import { findSecrets } from "../../../src/decision/policy/secrets.js";
+import { findSecrets } from "../../../src/security/secrets.js";
 import { cpuClock } from "../../support/work-counters.js";
 
 /** The CPU time of the scan for growing text, against a fixed ratio: runs in `timed` (vitest.config.ts). */

@@ -22,7 +22,7 @@ import { proposalTexts } from "../../domain/kinds/proposal-texts.js";
 import { resolve, type GroundAnswer, type Resolution } from "./resolve.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
 import { RULESET } from "./ruleset.js";
-import { findSecrets } from "./secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 import type { FeederConfig } from "../../config/feeders.js";
 import { dismissedByPerson, hasOpenConflict, operatorSelf, type GroundVerdict, type TrustSettings } from "../../trust/grounds.js";

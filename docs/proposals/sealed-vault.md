@@ -39,7 +39,7 @@ entry". The glossary gains both lines. Decision O13.
 
 | What | State | Evidence |
 |---|---|---|
-| Credentials in a proposal | refused before anything is stored (`422 secret-detected`), one content-free `secret_finding` row | `src/decision/policy/secrets.ts:124` (`findSecrets`), `docs/approval-modes.md` §5.2 |
+| Credentials in a proposal | refused before anything is stored (`422 secret-detected`), one content-free `secret_finding` row | `src/security/secrets.ts` (`findSecrets`), `docs/approval-modes.md` §5.2 |
 | Personal data | a sensitive **class**, not refused: `pd-email`, `pd-phone`, `pd-kw` (`geburtsdatum`, `date of birth`, …); no detector for tax IDs, insurance or ID card numbers, and `findSecrets` does not match them either | `docs/approval-modes.md` §5.3 (row `personal-data`), `src/decision/policy/ruleset.ts:253-255` |
 | Source text | stored as received in `source_segment` and `source_attachment` | `src/db/migrations/scope/0001-init.ts:44`, `:52` |
 | Copies and hashes of a source | `fulltext_sha256` over the unmasked text, stored in `source`, `source_version` and `source_lane`; `excerpt` is the whole text, `title` is raw; `source_lane.request_json` is the whole request; the Notion connector hashes raw segments (`content_sha`) | `src/domain/sources.ts:52-55`, `:81`, `:86-87`, `:116`, `:120-121`, `:148`, `src/db/migrations/scope/0008-feeders.ts:249-253`, `src/connectors/notion/connector.ts:313`, `src/connectors/runtime/ingest.ts:166` |
@@ -1012,7 +1012,7 @@ passages, `search_log`, older backups and exports.
 |---|---|---|
 | Intake | the whole request is masked before the first write and before any hash; hashes over the canonical mask (11.1) | `src/sealed/intake.ts` (new) before `insertSource` (`src/domain/sources.ts:52-55`, `:81-87`, `:116-121`, `:148`) and before connector hashing (`src/connectors/notion/connector.ts:313`, `src/connectors/runtime/ingest.ts:166`) |
 | DMS attachment feeder | a document carrying the stub marker yields no text and nothing in memory, miss `sealed-stub` (13) | `src/attachments/paperless.ts` |
-| Secret scan | unchanged; additionally each sealed detector runs at proposal intake: a hit is `422 sealed-value-detected`, nothing stored, a content-free finding row (pattern of `secret_finding`) | `src/decision/policy/intake.ts`, `secrets.ts` |
+| Secret scan | unchanged; additionally each sealed detector runs at proposal intake: a hit is `422 sealed-value-detected`, nothing stored, a content-free finding row (pattern of `secret_finding`) | `src/decision/policy/intake.ts`, `src/security/secrets.ts` |
 | **Search query** | the sealed detectors and `findSecrets` run on the query text, its terms and variants **before** stages b and c and before `search_log`: a hit replaces the span by `⟦<kind>⟧` in everything that follows (JEV request body, `search_log.terms`, `variants`, the input hash over the masked form) and the answer carries `query_masked: true`; a value cannot be searched for (there is no hash to match) | `src/search/rerank/stage-c.ts:223-235`, `src/search/rerank/jev-client.ts:148`, `:340`, `src/search/search.ts:793`, `src/search/terms.ts` |
 | Extraction | packs carry placeholders only; no job waits for V or a person (values are already sealed at intake); documents are not held back (A19) | `src/extraction/jobs.ts`, `pack.ts` |
 | Search stages a, b | sealed tables are never indexed; stored text carries placeholders; masked retroactive spans are replaced before indexing | `src/search/lexical/`, `semantic/` |

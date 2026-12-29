@@ -1,5 +1,5 @@
 import type { Db } from "../../db/connection.js";
-import { findSecrets } from "../../decision/policy/secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 import type { Candidate } from "../stage.js";
 import type { CandidateFeature } from "./probe.js";
 

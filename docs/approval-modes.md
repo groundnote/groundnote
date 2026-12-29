@@ -22,7 +22,7 @@ Slice F ([feeders.md](feeders.md), specified, not built) changes §2, §3, §4, 
 | M4 | Mandatory exceptions | A fixed list in code (§5.4), never a config value; the validator rejects a config that names one. | Configurable exceptions: the fraud door the contract closes. |
 | M5 | `manual` proposals | Never adopted automatically (mandatory exception `unchecked-quote`, D76). | Adopting them like the contract's guardrail 1: in Groundnote an MCP client may choose `manual` (D12), so a model could skip the quote check. |
 | M6 | Structure (graph) | **Replaced by [structure-adoption.md](structure-adoption.md).** Not auto-adopted in any mode in this slice: agent entity and link writes keep graph.md K6 (effect at once, pending until a person reviews). A move of more than `subtree_max_nodes` entities is the mandatory exception `large-subtree` on the exceptions page (§11, D83). | Auto-confirming small structure changes: needs a second writer in `src/structure/**` reachable from MCP; it can follow as its own slice. |
-| M7 | Second writer | `src/decision/policy/**` (`adopt()`, `retract()`, `intake()`); `src/decision/decide.ts` stays the person path; `attest()` (`src/decision/attest.ts`, architecture.md §17.6) is a person's confirmation on use that ends in `decide()`, from the ops socket (V3b). MCP may reach the policy files, never `decide.ts` (AT1). | Moving `decide.ts` into `src/decision/person/`: churn without a gain. |
+| M7 | Second writer | `src/decision/policy/**` (`adopt()`, `retract()`, `intake()`); `src/decision/decide.ts` stays the person path; `attest()` (`src/decision/attest.ts`, architecture.md §17.6) is a person's confirmation on use that ends in `decide()`, from the ops socket (V3b), and `answerAsk()` (`src/decision/answer-ask.ts`, §17.6a there, D500) a person's answer to an open ask. MCP may reach the policy files, never `decide.ts` (AT1). | Moving `decide.ts` into `src/decision/person/`: churn without a gain. |
 | M8 | Retract by whom | `rule_retract` (MCP), `POST /v1/rules/:id/retract` (api), `groundnote rule retract` (CLI, api client), right `propose`; only while the newest `confirm`/`review` decision of the rule is the policy's (D85). A person on the approval page uses `revoke`. | A retract on the approval channel: `revoke` already does it there. |
 | M9 | Adopting the backlog after a switch of mode | `rerunApproval` (§2, third exception, D455), on the operator's call through the ops socket only (`POST /ops/approval/:scope/rerun`, `groundnote approval rerun`), one page of at most 200 a run, with a dry run that stores nothing. | Re-classifying every open proposal at start after a config change: a switch of mode would adopt the whole backlog unseen, without a dry run first. |
 | M10 | Measuring adoptions without a person | The weekly sample and its brake (§2 row 4b, D458): code draws up to `auto_sample.size` (default 10) adoptions of the week before per scope, a person judges each; the brake engages at a verdict after which more than 20 % of at least 5 judged items drawn in the 28 days before are wrong, and holds every adoption by mode or class until a person releases it, also after the wrong items left the 28 days (#409 R2). The release is one function with a person grant (`releaseBrake`); the CLI at the operator's terminal is one caller, a spoken yes of the voice path (E-029) shall be another, built with gn-sprache. Thresholds are constants in code (`SAMPLE_BRAKE`), not config. Beside the person, a sample judge (D479, E-043) may classify each item against its stored source as right, wrong, advert or worthless; built without wiring, so no instance runs it yet, and its switch per scope comes with the wiring; it only measures: its judgements never count for the brake, never release it and never decide, adopt or retract. | A model as sampler (D81), or a model judge whose verdict acts on the brake or an adoption (D81, refined by D479: it may measure, a model never adopts); a brake on silence, which would stop adoption whenever the operator is away (#404 question 5); thresholds in the config, which an operator could loosen in a file (M4); a brake that runs out by itself when the wrong items age. |
@@ -405,7 +405,7 @@ letter and space runs, token, word, digit and letter classes); only control flow
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
 `classify(db, request, {ruleId, now, search, approval})` reads (`readSourceFacts`,
 `readContradictions`) and calls the pure `classifyFacts`; `findSecrets(proposalTexts(request).map(t => t.text))`
-in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
+in `src/security/secrets.ts` is the §5.2 scan intake runs before `propose()`.
 
 - **P** (proposal text): `statement`, `quote`, the source `link` when given, every keyword, every relation
   `name` and `ref`, `speaker`. The link is served with the rule, so credentials in it are a secret like in
@@ -1016,8 +1016,9 @@ of a short PIN could be brute-forced.
 | Path | Owns | May import |
 |---|---|---|
 | `src/config/approval.ts` | `ApprovalConfig`, `MODES`, `SENSITIVE_CLASSES`, `MANDATORY_EXCEPTIONS`, `effectivePolicy` | — |
-| `src/decision/policy/ruleset.ts` | `RULESET`, `RULESET_SHA256`, pattern and keyword tables, normalizer | only `src/text/skeleton.ts`, whose folding tables it re-exports and hashes (D251) |
-| `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `secrets.ts` · `one-off.ts` | mod 97, amount parser, digit-run stream, secret scan, one-off anchor (r11) | ruleset |
+| `src/decision/policy/ruleset.ts` | `RULESET`, `RULESET_SHA256`, pattern and keyword tables, normalizer | only leaves it hashes: `src/text/skeleton.ts` (D251) and `src/text/scan.ts`, which it re-exports, and `src/security/secret-patterns.ts` |
+| `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `one-off.ts` | mod 97, amount parser, digit-run stream, one-off anchor (r11) | ruleset |
+| `src/security/secrets.ts` · `secret-patterns.ts` | the §5.2 secret scan and its patterns, a detector without policy that other areas read as well (D500) | `src/text/scan.ts`, `src/text/skeleton.ts` |
 | `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset, `src/domain/source-origin.ts` (`isMediated`, a leaf without imports, D494) |
 | `src/decision/policy/classify.ts` · `resolve.ts` | §5 (pure) · §2 | db (read), domain, search (duplicates), security (injection signals, combining marks), config |
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13), `src/trust/grounds.ts` and `src/config/feeders.ts` (the trust ground `operator-self`, architecture.md §17.3, V7b) |
@@ -1045,8 +1046,9 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   and `src/approval/**`. **AT2c** `src/decision/policy/**` is imported only by
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
   `src/mcp/tools/rule-retract.ts`, `src/http/routes/sample-judge.ts` (D490; `sample-judge.ts` also by `src/main.ts` for its status, D491) and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
-  `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
-  passage before it leaves for the judge (D406), and by `src/mcp/tools/rule-ask-operator.ts`, which scans an ask's reason before it is stored (architecture.md §17.6, V3a-1). **AT2d** the named import `propose` of
+  `src/feeders/ingest.ts` (feeders.md §19). The secret scan (`src/security/secrets.ts`) is no file of the policy, so stage
+  c (D406), an ask's reason (architecture.md §17.6, V3a-1) and the names a front end shows (§17.6a) read it without
+  reaching the policy. **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and

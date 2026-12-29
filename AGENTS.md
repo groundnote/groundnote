@@ -23,6 +23,8 @@ commands, the expected output, a check and a way back for every step.
   and the standing policy's forms on that page.
 - Never call `/mcp` yourself (curl, a script, a client of your own) and never answer an elicitation of `rule_attest`:
   only the person answers it, in the dialog of their own client. The server cannot tell your answer from theirs.
+- Never call `POST /v1/asks/:id/answer` and never read, copy or use the private key a front end signs with
+  (`access.delegate`): only the person answers an ask, in that front end. Whoever signs decides in their name.
 - `groundnote doctor` is the check after every change; a red line names its own fix.
 
 ## If you are changing the code

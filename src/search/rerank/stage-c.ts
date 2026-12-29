@@ -5,7 +5,7 @@ import type { OpsStore } from "../../db/ops-store.js";
 import { redactedIds, targetsSendable } from "../../domain/redacted.js";
 import type { Logger } from "../../log.js";
 import type { StageState } from "../schemas.js";
-import { findSecrets } from "../../decision/policy/secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 import { passageEmbeddingText } from "../passages/build.js";
 import type { Candidate, PassageCandidate, SearchStage, StageInput, StageOutcome, StageQuery, StageReadiness, StageRequest } from "../stage.js";
 import { cappedAsAgent, mergeUsage, monthIn, spentByAgentsThisMonthUsd, spentByGrantThisMonthUsd, spentThisMonthUsd, unbookedUsd, usageKey, usageRow, writeUsage, type UsageRow } from "./budget.js";

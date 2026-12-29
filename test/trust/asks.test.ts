@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
+import { openAskCount } from "../../src/approval/ask-queries.js";
 import type { Caller } from "../../src/auth/scope-check.js";
 import { parseConfig } from "../../src/config/file.js";
 import type { Db } from "../../src/db/connection.js";
@@ -6,7 +7,7 @@ import type { Grant } from "../../src/db/ops-store.js";
 import { bulkDecide, parseBulk } from "../../src/decision/bulk.js";
 import { decide, DecisionRequest } from "../../src/decision/decide.js";
 import { adopt } from "../../src/decision/policy/adopt.js";
-import { retract } from "../../src/decision/policy/retract.js";
+import { parseRetract, retract } from "../../src/decision/policy/retract.js";
 import { RateLimiter } from "../../src/http/rate-limit.js";
 import { encryptToRecipients } from "../../src/keys/age.js";
 import { jsonLogger } from "../../src/log.js";
@@ -291,6 +292,66 @@ describe("security answers of the review (S1, S2, S5)", () => {
     expect(DecisionRequest.safeParse({ decision: "confirm", version: 1, reason: "geprüft, attest: nein" }).success).toBe(true);
     const bulk = parseBulk({ decision: "reject", scope: "acme", hold: "exception:unchecked-quote", reason: "attest:cli", rules: ["acme-0001@1"] });
     expect(bulk.ok ? null : bulk.error.code).toBe("validation-failed");
+  });
+
+  it.each(["answer:ask-1:yes", "answer:", "  answer:ask-1:no"])("no reason from outside starts answer: (%j); only answerAsk() writes it (D500)", (reason) => {
+    for (const decision of ["confirm", "reject", "review"]) expect(DecisionRequest.safeParse({ decision, version: 1, reason }).success, decision).toBe(false);
+    expect(DecisionRequest.safeParse({ decision: "revoke", version: 1, reason, valid_until: "2026-11-05" }).success).toBe(false);
+    for (const body of [
+      { decision: "reject", scope: "acme", hold: "exception:unchecked-quote", reason, rules: ["acme-0001@1"] },
+      { decision: "reject", scope: "acme", hold: "exception:unchecked-quote", reason: "The supplier has changed", rules: ["acme-0001@1"] },
+    ]) {
+      const bulk = parseBulk(body);
+      expect(bulk.ok).toBe(body.reason !== reason);
+    }
+    expect(parseRetract({ version: 1, reason }).ok).toBe(false);
+    expect(parseRetract({ version: 1, reason: "The answer: no longer true" }).ok).toBe(true);
+  });
+});
+
+/** Statement `seq` is replaced by `by`, so nobody can decide it any more; its ask stays open. */
+function replace(db: Db, seq: number, by: number): void {
+  const id = (n: number): string => `acme-${String(n).padStart(4, "0")}`;
+  insert(db, "proposal_expiry", { seq, rule_id: id(seq), version: 1, expired_at: NOW.toISOString(), ttl_days: 30 });
+  insert(db, "proposal_replaced", { rule_id: id(seq), version: 1, by_rule_id: id(by), cause: "expired", source_version: null, replaced_at: NOW.toISOString() });
+}
+
+describe("D500: only asks a person can still decide take a place", () => {
+  const file = (db: Db, seq: number, askedBy = "agent:1") => openAsk(db, { ruleId: `acme-${String(seq).padStart(4, "0")}`, version: 1, askedBy, kind: "agent", reason: REASON, now: NOW, zone: "Europe/Berlin" });
+
+  it("a replaced, a redacted and a superseded statement free the asker's place, one for the approval page only does not", () => {
+    const { db } = scope(ASK_LIMITS.agent.open + 5);
+    adoptRule(db, "acme-0003");
+    const asked = (seq: number): number => {
+      const result = openAsk(db, { ruleId: `acme-${String(seq).padStart(4, "0")}`, version: seq === 3 ? 2 : 1, askedBy: "agent:1", kind: "agent", reason: REASON, now: NOW, zone: "Europe/Berlin" });
+      return result.ok ? 1 : 0;
+    };
+    for (let seq = 1; seq <= ASK_LIMITS.agent.open; seq++) expect(asked(seq)).toBe(1);
+    // None of them is classified, so only the approval page decides them, and each still counts.
+    const full = { ok: false, refusal: { code: "ask-limit", limit: "open", retry_after_s: null } };
+    expect(file(db, 11)).toEqual(full);
+    replace(db, 1, 11);
+    expect(file(db, 11)).toMatchObject({ ok: true, existing: false });
+    expect(file(db, 12)).toEqual(full);
+    tombstone(db, "rule/acme-0002");
+    expect(file(db, 12)).toMatchObject({ ok: true, existing: false });
+    expect(file(db, 13)).toEqual(full);
+    insert(db, "rule", ruleRow(90));
+    insert(db, "rule_version", version({ rule_id: "acme-0090", supersedes: "acme-0003" }));
+    expect(decide(db, "acme-0090", { decision: "confirm", version: 1 }, person).ok).toBe(true);
+    expect(status(db, "acme-0003")).toBe("superseded");
+    expect(file(db, 13)).toMatchObject({ ok: true, existing: false });
+    expect(file(db, 14)).toEqual(full);
+    expect(openAskCount(db)).toBe(13);
+  });
+
+  it("the limit of the scope counts the same way", () => {
+    const { db } = scope(ASK_SCOPE_OPEN + 2);
+    for (let seq = 1; seq <= ASK_SCOPE_OPEN; seq++) insert(db, "trust_ask", { rule_id: `acme-${String(seq).padStart(4, "0")}`, version: 1, asked_by: "agent:2", reason: REASON, asked_at: NOW.toISOString() });
+    expect(file(db, ASK_SCOPE_OPEN + 1)).toEqual({ ok: false, refusal: { code: "ask-limit", limit: "scope", retry_after_s: null } });
+    replace(db, 1, ASK_SCOPE_OPEN + 1);
+    expect(file(db, ASK_SCOPE_OPEN + 1)).toMatchObject({ ok: true, existing: false });
+    expect(file(db, ASK_SCOPE_OPEN + 2)).toEqual({ ok: false, refusal: { code: "ask-limit", limit: "scope", retry_after_s: null } });
   });
 });
 

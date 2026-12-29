@@ -62,6 +62,9 @@ export const AskReason = z
   .refine((reason) => !hidden(reason), { error: "reason holds an invisible, control or bidi character" })
   .refine((reason) => Array.from(reason).length >= 10 && Array.from(reason).length <= 300, { error: "reason needs 10 to 300 characters" });
 
+/** The id of an ask in a path. */
+export const AskId = z.string().regex(/^[1-9][0-9]{0,15}$/, "invalid ask id").transform(Number);
+
 /** The answer of `rule_ask_operator` (§17.6): the open ask, new or the one already open (`existing`), and where a person decides. */
 export const AskOut = z
   .object({

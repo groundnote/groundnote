@@ -26,6 +26,11 @@ export function accessKeySet(teamDomain: string): JWTVerifyGetKey {
 /** Printable ASCII without spaces; Unicode case folding could map two addresses to one (R6). */
 const ASCII_EMAIL = /^[\x21-\x7e]+$/;
 
+/** The e-mail as a grant stores it; `undefined` for one that is empty or not printable ASCII. */
+export function emailIdentity(email: string): string | undefined {
+  return ASCII_EMAIL.test(email) ? email.toLowerCase() : undefined;
+}
+
 /** JWKS problems are an outage of Cloudflare Access, not a bad credential. */
 function isKeySetOutage(error: errors.JOSEError): boolean {
   return error instanceof errors.JWKSTimeout || error instanceof errors.JWKSInvalid;
@@ -78,7 +83,8 @@ export async function verifyAccessToken(
 function credentialOf(payload: JWTPayload): Credential | undefined {
   const email = payload.email;
   if (typeof email === "string" && email !== "") {
-    return ASCII_EMAIL.test(email) ? { auth: "email", identity: email.toLowerCase() } : undefined;
+    const identity = emailIdentity(email);
+    return identity === undefined ? undefined : { auth: "email", identity };
   }
   const commonName = payload.common_name;
   if (typeof commonName === "string" && commonName !== "") {

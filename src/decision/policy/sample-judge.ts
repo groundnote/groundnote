@@ -9,7 +9,7 @@ import { latestSourceVersion, readSourceVersion } from "../../domain/source-read
 import { MS_PER_DAY, SAMPLE_BRAKE, sampleVerdictOf } from "../../trust/sample.js";
 import { SampleJudgeAnswer, type SampleJudgeHalt, type SampleJudgeReason, type SampleJudgeSkip, type SampleJudgeVerdict } from "../../trust/sample-judge-schemas.js";
 import { evidenceAsShown, renderSampleJudgePrompt, SAMPLE_JUDGE_PROMPT_VERSION, sampleJudgeAnswerSchema } from "./sample-judge-prompt.js";
-import { findSecrets } from "./secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 
 /*
  * The sample judge (D479, measure only), judged from outside (D490): a runner fetches the open items of the weekly sample

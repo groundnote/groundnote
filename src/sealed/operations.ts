@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { z } from "zod";
 import { PurposeCode, type SealedConfig } from "../config/sealed.js";
 import type { Db } from "../db/connection.js";
-import { findSecrets } from "../decision/policy/secrets.js";
+import { findSecrets } from "../security/secrets.js";
 import { Instant } from "../domain/schemas.js";
 import { detectInjectionSignals } from "../security/injection-signals.js";
 import type { Failure, SealedContext, SignedBytes } from "./chain.js";

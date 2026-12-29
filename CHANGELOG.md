@@ -6,6 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A front end of your own can show a person the open asks and pass on their yes or no: `GET /v1/asks` and
+  `POST /v1/asks/:id/answer`, opened by the new optional block `access.delegate` (receiver name, one or two public keys,
+  scopes) and by nothing but a proof the front end signs for each request (configuration.md, architecture.md §17.6a,
+  D500). Each ask names what a yes confirms besides the statement (`confirms`, such as who owes what until when) and
+  whether the quote is in doubt (`quote_doubted`). What needs the approval page (a conflict, a statement that replaces
+  another, a held or unclassified one, one whose fields cannot all be shown, such as a relation of a kind outside
+  `graph.relation_kinds` or a quote out of an attachment, …) is marked and answered there only. Without the block both paths
+  answer `401`. **Roll out the image before the configuration:** the `access` schema is strict, so an older image refuses
+  the key and does not start.
+
+### Changed
+
+- The limits on open asks (10 per agent, 20 per person, 200 per scope) count only asks a person can still decide. One on
+  a replaced, superseded, rejected or erased statement stays on the approval page until dismissed but no longer takes a
+  place, so the page can list more than 200.
+- The approval page shows the id a relation carries beside its name, such as a customer number: every reader gets it once
+  the statement is confirmed.
+- A reason for a decision, a bulk decision or a retract must not start with `answer:`; the prefix is reserved, like
+  `attest:`.
+
 ## [0.5.4] - 2026-12-19
 
 ### Added

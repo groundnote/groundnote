@@ -4,6 +4,7 @@ import { tombstoneOf } from "../domain/redacted.js";
 import { successorOf } from "../domain/replaced.js";
 import { dayBoundsInZone, dayInZone } from "../domain/time.js";
 import { basisOf } from "./level.js";
+import { DECIDABLE_ASK } from "./undecidable.js";
 
 /*
  * Asking the operator (architecture.md §17.6, D445, E-008 V3a): the single writer of `trust_ask` (scope 0052). An ask
@@ -14,12 +15,12 @@ import { basisOf } from "./level.js";
 /** Who asks: the grant kinds `mcp` admits (§5.1). */
 export type AskerKind = "person" | "agent";
 
-/** Open asks and new asks per zone day of one grant in one scope file (§17.6, limits). */
+/** Open asks a person can still decide, and new asks per zone day, of one grant in one scope file (§17.6, limits). */
 export const ASK_LIMITS: Readonly<Record<AskerKind, { open: number; day: number }>> = {
   agent: { open: 10, day: 10 },
   person: { open: 20, day: 50 },
 };
-/** Open asks of all grants in one scope file. */
+/** Open asks a person can still decide, of all grants in one scope file. */
 export const ASK_SCOPE_OPEN = 200;
 /** After a dismissal the rule cannot be asked about for this many days (`ask-cooling`). */
 export const ASK_COOLING_DAYS = 7;
@@ -41,7 +42,7 @@ export type AskRefusal =
   | { code: "version-outdated"; current: string }
   | { code: "already-confirmed"; current: string }
   | { code: "ask-cooling"; retry_after_days: number }
-  /** `retry_after_s` to the next zone midnight for `day`; `null` for `open` and `scope`, which only a person's decision frees. */
+  /** `retry_after_s` to the next zone midnight for `day`; `null` for `open` and `scope`: no time frees a place there, only what ends the ask or its statement. */
   | { code: "ask-limit"; limit: "open" | "day" | "scope"; retry_after_s: number | null };
 
 export type AskResult = { ok: true; ask: Ask; existing: boolean } | { ok: false; refusal: AskRefusal };
@@ -98,13 +99,14 @@ function cooling(db: Db, ruleId: string, now: Date): AskRefusal | undefined {
 /**
  * The limits of §17.6 in their order. An answer `existing: true` writes nothing, so only the day counts for it; the day
  * counts the grant's answered asks of the zone day from `search_log` (operation `ask_operator`, outcome 200), the one
- * place an `existing` answer leaves a trace.
+ * place an `existing` answer leaves a trace. An ask whose statement nobody can decide any more (`undecidableOf`) stays open
+ * until a person dismisses it but takes no place, or replaced statements would one day leave no room for a new ask (D500).
  */
 function limited(db: Db, input: OpenAskInput, existing: boolean): AskRefusal | undefined {
   const limits = ASK_LIMITS[input.kind];
   const open = (where: string, ...values: string[]): number =>
-    db.prepare(`SELECT count(*) FROM trust_ask WHERE closed_at IS NULL${where}`).pluck().get(...values) as number;
-  if (!existing && open(" AND asked_by = ?", input.askedBy) >= limits.open) return { code: "ask-limit", limit: "open", retry_after_s: null };
+    db.prepare(`SELECT count(*) FROM trust_ask a ${DECIDABLE_ASK} WHERE a.closed_at IS NULL${where}`).pluck().get(...values) as number;
+  if (!existing && open(" AND a.asked_by = ?", input.askedBy) >= limits.open) return { code: "ask-limit", limit: "open", retry_after_s: null };
   const { start, end } = dayBoundsInZone(dayInZone(input.now, input.zone), input.zone);
   const today = db
     .prepare("SELECT count(*) FROM search_log WHERE grant_id = ? AND operation = 'ask_operator' AND outcome = 200 AND at >= ? AND at < ?")
@@ -133,6 +135,9 @@ export function openAsk(db: Db, input: OpenAskInput): AskResult {
     .run(input.ruleId, input.version, input.askedBy, input.reason, askedAt);
   return { ok: true, ask: { id: Number(lastInsertRowid), rule_id: input.ruleId, version: input.version, asked_at: askedAt }, existing: false };
 }
+
+/** How an ask ended: a person's decision or dismissal, or the policy's adoption. */
+export type AskOutcome = "confirmed" | "rejected" | "dismissed" | "adopted";
 
 /** How the decision path closes the open ask of a rule: a person's decision with its id, or the policy's adoption. */
 export type AskClose =

@@ -57,7 +57,9 @@ export type Operation =
   | "attest"
   | "trust_weekly"
   | "fetch_sample"
-  | "deliver_sample";
+  | "deliver_sample"
+  | "list_asks"
+  | "answer_ask";
 
 export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   search: "read",
@@ -111,6 +113,8 @@ export const OPERATION_RIGHT: Readonly<Record<Operation, Right>> = {
   trust_weekly: "read",
   fetch_sample: "judge",
   deliver_sample: "judge",
+  list_asks: "decide",
+  answer_ask: "decide",
 };
 
 export const CHANNEL_MAX_RIGHTS: Readonly<Record<Channel, readonly Right[]>> = {
@@ -134,6 +138,18 @@ const MCP_RELEASE_RIGHT: Readonly<Partial<Record<Operation, Right>>> = { request
  */
 function admittedOnMcp(operation: Operation, right: Right): boolean {
   return operation === "attest" && right === "decide";
+}
+
+/**
+ * All a front end may do for a person with a signed proof (`access.delegate`): read open asks and answer them. No other
+ * channel runs these operations and `delegate` runs no other, whatever rights the grant holds.
+ */
+const DELEGATE_OPERATIONS: ReadonlySet<Operation> = new Set<Operation>(["list_asks", "answer_ask"]);
+
+function channelAdmits(channel: ScopedCaller["channel"], operation: Operation, right: Right): boolean {
+  if (channel === "delegate") return DELEGATE_OPERATIONS.has(operation);
+  if (DELEGATE_OPERATIONS.has(operation)) return false;
+  return CHANNEL_MAX_RIGHTS[channel].includes(right) || (channel === "mcp" && admittedOnMcp(operation, right));
 }
 
 /**
@@ -190,12 +206,25 @@ export interface Caller {
   credential: Credential;
 }
 
-function deny(log: Logger, channel: Channel, grant: Grant | undefined, error: AccessError, reason?: string): never {
+/**
+ * A person a signed proof names (`delegateGate`), not one who signed in here. A type of its own, no {@link Caller}, so the
+ * compiler refuses it wherever a signed-in caller is asked for.
+ */
+export interface DelegateCaller {
+  channel: "delegate";
+  /** The person's grant, its scopes cut to those of `access.delegate.scopes`. */
+  grant: Grant;
+  credential: Credential;
+}
+
+export type ScopedCaller = Caller | DelegateCaller;
+
+function deny(log: Logger, channel: ScopedCaller["channel"], grant: Grant | undefined, error: AccessError, reason?: string): never {
   log.warn("access-denied", { grant: grant?.id ?? null, channel, code: error.code, ...(reason === undefined ? {} : { reason }) });
   throw error;
 }
 
-function findGrant(ops: OpsStore, credential: Credential): Grant | undefined {
+export function findGrant(ops: OpsStore, credential: Credential): Grant | undefined {
   const grant = ops.findActiveGrant(credential.auth, credential.identity);
   if (grant === undefined) return undefined;
   const hashed = credential.auth === "bearer" || credential.auth === "agent-bearer";
@@ -261,7 +290,7 @@ export interface Access {
 }
 
 /** Steps 2–4: scopes in the grant, one scope unless `cross_scope`, right fits channel and grant, an agent's operation listed. */
-export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Logger): string[] {
+export function authorizeScopes(caller: ScopedCaller, request: ScopedRequest, log: Logger): string[] {
   const fail = (status: 400 | 403, code: AccessErrorCode): never =>
     deny(log, caller.channel, caller.grant, new AccessError(status, code));
   const scopes = request.scopes === "grant" ? [...caller.grant.scopes] : [...new Set(request.scopes)].sort();
@@ -271,8 +300,7 @@ export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Log
     fail(400, "multiple-scopes-without-flag");
   }
   const right = OPERATION_RIGHT[request.operation];
-  const channelAdmits = CHANNEL_MAX_RIGHTS[caller.channel].includes(right) || (caller.channel === "mcp" && admittedOnMcp(request.operation, right));
-  if (!channelAdmits || !caller.grant.rights.includes(right)) {
+  if (!channelAdmits(caller.channel, request.operation, right) || !caller.grant.rights.includes(right)) {
     fail(403, "channel-not-allowed");
   }
   const mcpRight = caller.channel === "mcp" ? MCP_RELEASE_RIGHT[request.operation] : undefined;
@@ -286,7 +314,7 @@ export function authorizeScopes(caller: Caller, request: ScopedRequest, log: Log
  * for denials and `ScopeLockedError` when a touched scope cannot be opened.
  */
 export function checkAccess(
-  caller: Caller,
+  caller: ScopedCaller,
   request: ScopedRequest,
   deps: { scopes: ScopeStore; log: Logger },
 ): Access {
@@ -297,7 +325,7 @@ export function checkAccess(
 }
 
 export interface AccessLogEntry {
-  caller: Caller;
+  caller: ScopedCaller;
   operation: Operation;
   outcome: number;
   crossScope: boolean;
@@ -306,7 +334,11 @@ export interface AccessLogEntry {
   search?: { terms: unknown; variants: unknown; stages: unknown; inputSha256: string | null };
 }
 
-/** Step 6: one `search_log` row with the same id in every touched scope. Returns that id. */
+/**
+ * Step 6: one `search_log` row with the same id in every touched scope. Returns that id. The table admits no channel
+ * `delegate`, so such a row is stored as `approval`, a person's decision; its operation, which no other channel runs,
+ * tells it apart.
+ */
 export function logAccess(dbs: Iterable<Db>, entry: AccessLogEntry, id: string = randomUUID()): string {
   for (const db of dbs) {
     db.prepare(
@@ -317,7 +349,7 @@ export function logAccess(dbs: Iterable<Db>, entry: AccessLogEntry, id: string =
       id,
       entry.at.toISOString(),
       entry.caller.grant.id,
-      entry.caller.channel,
+      entry.caller.channel === "delegate" ? "approval" : entry.caller.channel,
       entry.operation,
       entry.outcome,
       entry.crossScope ? 1 : 0,

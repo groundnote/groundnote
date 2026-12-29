@@ -4,7 +4,7 @@ import { ruleRef } from "../../domain/ids.js";
 import { tombstoneOf } from "../../domain/redacted.js";
 import { dayBoundsInZone, todayIn } from "../../domain/time.js";
 import { adoptedStatementChanged, brakeOf, MS_PER_DAY, type BrakeReleaser, type ReleaseOutcome } from "../../trust/sample.js";
-import { findSecrets } from "./secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 
 /*
  * The writers of the weekly sample (D458): the draw on the hourly tick and a person's release of the brake through the

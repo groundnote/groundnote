@@ -54,6 +54,17 @@ keys you choose (a scope name, a status name).
 | `access.aud_api` | string | yes |  | at least 1 character | Audience tag of the Access application in front of the rest of `/v1`; must differ from every other `aud_*`. |
 | `access.aud_mcp_agent` | string | no |  | at least 1 character | Audience tag of a second Access application in front of `/mcp`, for agents only: a JWT with it is accepted only for an e-mail in `agent_emails` or for a Cloudflare service token with an agent grant (D433), never for anyone else's grant. Needs `agent_emails`; must differ from the other three. |
 | `access.agent_emails` | array of string | no |  | 1 to 20 items | The only e-mails a JWT with `aud_mcp_agent` may carry; lowercase. Each still needs its own person grant. Needs `aud_mcp_agent`. |
+| `access.delegate` | object | no |  |  | A front end of your own that may read open asks and answer them for the person signed in there, with one signed proof per request; without it no proof is accepted. |
+| `access.delegate.aud` | string | yes |  | at least 1 character | Audience a proof must name, such as `groundnote`; a proof made for another service is refused. |
+| `access.delegate.keys` | array of object | yes |  | 1 to 2 items | Public keys (JWK, EC P-256) a proof may be signed with; a second one only while you replace the first. A private key refuses the start. |
+| `access.delegate.keys[].kty` | string | yes |  | `"EC"` | Key type; only `EC`. |
+| `access.delegate.keys[].crv` | string | yes |  | `"P-256"` | Curve; only `P-256`. |
+| `access.delegate.keys[].x` | string | yes |  | pattern `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$` | The point's x coordinate, base64url. |
+| `access.delegate.keys[].y` | string | yes |  | pattern `^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$` | The point's y coordinate, base64url. |
+| `access.delegate.keys[].alg` | string | no |  | `"ES256"` | Algorithm the key is meant for, if the file names one. |
+| `access.delegate.keys[].use` | string | no |  | `"sig"` | Use the key is meant for, if the file names one. |
+| `access.delegate.keys[].kid` | string | no |  | at least 1 character | Your own name for the key; Groundnote does not read it. |
+| `access.delegate.scopes` | array of string | yes |  | at least 1 item, each: pattern `^[a-z][a-z0-9-]{1,39}$` | Scopes the front end may reach; a person reaches one only if their own grant names it too. Each must be one of `scopes`. |
 
 ## search
 
@@ -191,12 +202,12 @@ keys you choose (a scope name, a status name).
 | Key | Type | Required | Default | Allowed values / limits | Description |
 |---|---|---|---|---|---|
 | `limits` | object | no | `{}` |  | In-process abuse limits (token buckets); every key has a safe default. |
-| `limits.requests_per_minute` | integer | no | `60` | 1 to 100000 | Requests per minute per grant on `/v1`; failed quote checks on both channels count in a bucket of the same size. |
+| `limits.requests_per_minute` | integer | no | `60` | 1 to 100000 | Requests per minute per grant on `/v1`; failed quote checks on both channels, and refused proofs of a front end per client address, count in buckets of the same size. |
 | `limits.grant_requests_per_minute` | integer | no | `600` | 1 to 100000 | Requests per minute per grant on `/mcp`, and proposals per grant over `/v1` and `/mcp` together; handshake and list messages get twice this. |
 | `limits.decisions_per_minute` | integer | no | `60` | 1 to 100000 | Approval decisions (also in bulk), structure reviews, restores and redactions per minute per grant. |
 | `limits.login_attempts_per_minute` | integer | no | `5` | 1 to 100000 | Login attempts per minute per client address on the approval login. |
 | `limits.exports_per_hour` | integer | no | `6` | 1 to 10000 | Scope exports per hour per grant on `GET /v1/export/:scope`. |
-| `limits.trusted_proxy` | boolean | no | `false` |  | `true` takes the last `X-Forwarded-For` entry as the client address on the login page and `/v1/events/*`; set it behind a proxy. |
+| `limits.trusted_proxy` | boolean | no | `false` |  | `true` takes the last `X-Forwarded-For` entry as the client address on the login page, `/v1/events/*` and `/v1/asks`; set it behind a proxy. |
 | `limits.events_per_minute` | integer | no | `600` | at least 1 | Proven event deliveries per minute per feeder id (docs/feeders.md §8). |
 | `limits.event_rejections_per_minute` | integer | no | `60` | at least 1 | Refused event requests per minute per client address, so garbage cannot use up a feeder's budget. |
 | `limits.event_validations_per_minute` | integer | no | `30` | at least 1 | Microsoft Graph subscription validations per minute per client address (two per new subscription). |

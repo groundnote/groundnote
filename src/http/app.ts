@@ -7,7 +7,8 @@ import type { Channel } from "../auth/identity.js";
 import type { MountGuard } from "../backup/directory.js";
 import type { BackupLock } from "../backup/lock.js";
 import type { RunAnswer } from "../backup/schemas.js";
-import { identifyCaller, type Caller } from "../auth/scope-check.js";
+import type { OpenedProof } from "../auth/delegate-proof.js";
+import { identifyCaller, type Caller, type DelegateCaller } from "../auth/scope-check.js";
 import type { Env } from "../config/env.js";
 import type { Config } from "../config/file.js";
 import type { FeederSecrets } from "../config/feeders.js";
@@ -33,8 +34,10 @@ import { DISCARD_ACTION_PATH, DISCARD_READ_PATH, registerDiscardPages } from "..
 import type { StandingJobs } from "../approval/standing-jobs.js";
 import { registerRedactionPages } from "../approval/redaction-routes.js";
 import { approvalErrorPage, BULK_DECISION_PATH, BULK_REVOKE_PATH, registerApproval, REDACTIONS_PATH, STRUCTURE_PATH, wantsApprovalHtml } from "../approval/routes.js";
+import { delegateAuth, isDelegatePath } from "./delegate-auth.js";
 import { ApiError, errorResponse, rateLimited, toErrorResponse, type ErrorContext } from "./errors.js";
 import { RateLimiter } from "./rate-limit.js";
+import { registerAsks } from "./routes/asks.js";
 import { registerDecision } from "./routes/decision.js";
 import { registerRetract } from "./routes/retract.js";
 import { registerSealedRoutes, SEALED_PATH } from "./routes/sealed.js";
@@ -116,7 +119,15 @@ export interface AppDeps {
 
 export interface AppEnv {
   /** `answerHeld`: the route has held its large answer itself (D432). `csrfPassed`: the CSRF check of a decision passed (D478). */
-  Variables: { caller: Caller | undefined; answerHeld: true | undefined; csrfPassed: true | undefined };
+  Variables: {
+    caller: Caller | undefined;
+    answerHeld: true | undefined;
+    csrfPassed: true | undefined;
+    /** A proof whose signature holds, before its body is read, and the address that sent it (`delegateAuth`). */
+    proof: { address: string; opened: OpenedProof } | undefined;
+    /** The person a proof named: on the two delegate paths only, where `caller` stays unset. */
+    delegate: DelegateCaller | undefined;
+  };
 }
 
 export type App = Hono<AppEnv>;
@@ -125,6 +136,9 @@ export type App = Hono<AppEnv>;
 export interface RouteDeps extends AppDeps {
   auth: AuthSettings;
   errors: ErrorContext;
+  /** Per grant: requests on `/v1`, and decisions, each shared by the channels and the delegate paths. */
+  requests: RateLimiter;
+  decisions: RateLimiter;
   /** Per grant, shared by `POST /v1/proposals` and MCP `propose_rule`: each proposal is a quote probe, whichever way it comes. */
   proposalProbes: RateLimiter;
   /** Failed quote probes per grant, on both channels: the expensive answer, and one an honest agent seldom gets. */
@@ -147,6 +161,8 @@ const REDACTION_PAGES = /^\/approval\/redact(?:ions\/[^/]+)?$/;
 export function channelOf(path: string): Channel | undefined {
   if (path === "/mcp" || path.startsWith("/mcp/")) return "mcp";
   if (EVENT_PATH.test(path) || CLICKUP_EVENT_PATH.test(path)) return undefined;
+  // No cookie, JWT or bearer counts there: `delegateAuth` takes the signed proof alone (section 5.1, `delegate`).
+  if (isDelegatePath(path)) return undefined;
   if (DECISION_PATH.test(path) || path === BULK_DECISION_PATH || path === BULK_REVOKE_PATH || EXPORT_PATH.test(path)) return "approval";
   if (STRUCTURE_PATH.test(path) || REDACTIONS_PATH.test(path)) return "approval";
   // The release audit only (16.17 4g-2): a person with `decide` reads it; a release's status below it stays `api`.
@@ -183,8 +199,7 @@ const HOUR_MS = 3_600_000;
  */
 function limitRates(deps: RouteDeps): MiddlewareHandler<AppEnv> {
   const limits = deps.config.limits;
-  const requests = new RateLimiter(limits.requests_per_minute, deps.now);
-  const decisions = new RateLimiter(limits.decisions_per_minute, deps.now);
+  const { requests, decisions } = deps;
   const exports = new RateLimiter(limits.exports_per_hour, deps.now, HOUR_MS);
   const limiterOf = (caller: Caller, path: string): RateLimiter | undefined => {
     if (path === "/mcp") return undefined;
@@ -230,6 +245,8 @@ export function createApp(deps: AppDeps): App {
     ...deps,
     auth: authSettings(deps.env, deps.config, deps.keys),
     errors: { publicUrl: deps.config.public_url, log: deps.log },
+    requests: new RateLimiter(deps.config.limits.requests_per_minute, deps.now),
+    decisions: new RateLimiter(deps.config.limits.decisions_per_minute, deps.now),
     proposalProbes: new RateLimiter(deps.config.limits.grant_requests_per_minute, deps.now),
     quoteRefusals: new RateLimiter(deps.config.limits.requests_per_minute, deps.now),
     openAnswers: deps.openAnswers ?? new OpenAnswers(OPEN_ANSWERS_PER_GRANT, OPEN_ANSWER_BYTES, LARGE_ANSWER_BYTES),
@@ -241,7 +258,10 @@ export function createApp(deps: AppDeps): App {
   const app = new Hono<AppEnv>();
   app.use("*", authenticate(routeDeps));
   app.use("*", limitRates(routeDeps));
+  const delegate = delegateAuth(routeDeps);
+  app.use("*", delegate.openProof);
   app.use("*", limitBodies());
+  app.use("*", delegate.identify);
   // After every route: an answer from 1 MiB on needs a place of its caller until it is sent (D432).
   app.use("*", holdAnswers(routeDeps.openAnswers));
 
@@ -268,6 +288,7 @@ export function createApp(deps: AppDeps): App {
   registerLinks(app, routeDeps);
   registerMcp(app, routeDeps);
   registerDecision(app, routeDeps);
+  registerAsks(app, routeDeps);
   registerRetract(app, routeDeps);
   registerSealedRoutes(app, routeDeps);
   registerSealedOperations(app, routeDeps);

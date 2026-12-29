@@ -153,6 +153,68 @@ an MCP token is rejected on the approval routes. With feeders, set a **bypass** 
 cannot log in, and the service checks the signature or `clientState` itself ([feeders.md](feeders.md) §8). Dev-token mode with a bearer token is for local
 tests only.
 
+### A front end of your own (`access.delegate`)
+
+People confirm statements on the approval page. If they already work in a front end of yours, `access.delegate` lets it
+read the open asks and pass on the person's answer, and nothing else. Leave the block out if you have no such front end:
+without it no proof is accepted.
+
+```json
+"access": {
+  "team_domain": "https://my-team.cloudflareaccess.com",
+  "aud_mcp": "<audience tag of the MCP application>",
+  "aud_approval": "<audience tag of the approval application>",
+  "aud_api": "<audience tag of the API application>",
+  "delegate": {
+    "aud": "groundnote",
+    "keys": [{ "kty": "EC", "crv": "P-256", "x": "Z1_X7iD2D57gaOVkKrr8BnVG4fe1nLQicD3MTxjN0cM", "y": "kLdWTiUiYFw0Fcj5gLu3k_UqhVpfp31Ejvux3MnICYo" }],
+    "scopes": ["sales"]
+  }
+}
+```
+
+- `aud`: the name a proof must carry, so a proof your front end signs for another service is refused here.
+- `keys`: one or two **public** keys (JWK, EC P-256; `alg`, `use` and `kid` may stay in). The front end keeps the private
+  key. A key with the private part `d`, on another curve or off the curve refuses the start; the message names no key
+  value. To replace a key, add the new one as the second, switch the front end, then remove the old one.
+- `scopes`: the scopes the front end may reach, each one of the top-level `scopes` and named once; any other name refuses the start.
+
+For every request the front end signs one proof and sends it once in the header `x-groundnote-proof`:
+`v2.<payload>.<signature>`, both parts in base64url without padding, the signature ECDSA P-256 with SHA-256 (r and s, 64
+bytes) over the text `v2.<payload>`. The payload is JSON:
+
+| Field | Value |
+|---|---|
+| `aud` | the `aud` configured above |
+| `m`, `p` | method in upper case; path with query exactly as Groundnote receives it |
+| `h` | SHA-256 of the body, base64url; without a body that of the empty body |
+| `sub` | e-mail of the signed-in person |
+| `iat`, `exp` | Unix seconds, at most 60 apart |
+| `jti` | an id never used before, such as a UUID |
+
+A proof counts once. The front end's clock may run at most 5 seconds ahead. Used proofs are kept in memory, at most 1000
+at a time; while that is full, further proofs are refused. After a start Groundnote refuses proofs issued before it or
+within the first 5 seconds after it, because a restart forgets the used ones.
+
+`sub` must hold an active person grant with `decide` in the scope, and the scope must be in the grant and in
+`delegate.scopes`. An address in `agent_emails` and the grants of agents and services are never accepted. A refused proof
+or person always gets the same `401 unauthorized`; the reason is in the log (`access-denied`, channel `delegate`), without
+proof, key or e-mail. Groundnote cannot see how the person signed in at the front end: **whoever controls the front end
+or its private key can answer for every person with `decide` in these scopes.** The block works only in
+`cloudflare-access` mode.
+
+The front end reads `GET /v1/asks?scope=<scope>&limit=<1 to 20>` and answers with `POST /v1/asks/<id>/answer` and
+`{"scope", "ref", "answer": "yes" | "no"}` ([architecture.md](architecture.md) §17.6a with every refusal). Reason,
+statement, quote, source title and the names in `confirms` are foreign text: escape them, make hidden characters visible
+and show them as a quotation. A yes confirms more than the sentence: **show everything `confirms` holds** (who owes what
+until when, who was there, from when, whom it is about, who said it) beside the statement, and mark the quote where
+`quote_doubted` is `true`. Do not shorten a name or a date: Groundnote delivers any valid day, and `0027-01-04` must not
+read as a day of 2027, so write years in full and offer no answer where one lies outside a sensible range (such as 1900
+to 2199). Where `decidable` is `false`, link to `approval_url` instead of offering an answer.
+
+Roll out the image before a configuration with `delegate`: the `access` schema is strict, so an older image refuses the
+key and does not start.
+
 ## Limits
 
 `limits` are in-process token buckets ([architecture.md](architecture.md) §3); every key is optional. Besides the request, decision, login
@@ -167,7 +229,8 @@ that for handshake and list messages (D241, D242). `POST /v1/proposals` and `pro
 `grant_requests_per_minute`, each message of a batch counted (D243). Failed quote checks take from a bucket of their own,
 `requests_per_minute` per grant on both channels, because one failed check costs a whole probe (D245). The quote budget itself is
 fixed: one probe compares at most 16 MiB of characters and then answers `quote-not-found` (D245). **`trusted_proxy`** (default `false`) makes the last `X-Forwarded-For` entry the client address; it
-applies to the login page and to `/v1/events/*`. Behind a proxy without it, all event requests share the proxy's address: one bad
+applies to the login page, to `/v1/events/*` and to refused proofs of a front end, which count per client address in a bucket of the
+size of `requests_per_minute` (D500). Behind a proxy without it, all event requests share the proxy's address: one bad
 sender uses up the budget of refusals of the rest, and all senders together get the four reads of one address.
 
 ## Feeders

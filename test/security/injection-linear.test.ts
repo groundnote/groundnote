@@ -2,7 +2,7 @@ import fc from "fast-check";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { boundCombining } from "../../src/security/combining.js";
-import { SECRET_SEGMENT_END } from "../../src/decision/policy/ruleset.js";
+import { SECRET_SEGMENT_END } from "../../src/security/secret-patterns.js";
 import { detectInjectionSignals, RULES, type SignalId } from "../../src/security/injection-signals.js";
 
 /**

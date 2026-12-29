@@ -1,8 +1,9 @@
+import { skeleton } from "../text/skeleton.js";
+import { matchesOf, SCAN_MAX_CHARS, stickyAt } from "../text/scan.js";
 import {
   JWT_PART_MIN,
   JWT_PREFIX,
   JWT_RUN,
-  SCAN_MAX_CHARS,
   SECRET_ATTACHED_OPERATOR,
   SECRET_LABEL_END,
   SECRET_PATTERNS,
@@ -20,12 +21,9 @@ import {
   URL_SCHEME_LETTER,
   URL_USERINFO,
   keyWordEnd,
-  matchesOf,
   namesCredential,
-  skeleton,
-  stickyAt,
   type SecretPatternId,
-} from "./ruleset.js";
+} from "./secret-patterns.js";
 
 const isWordChar = (ch: string): boolean => SECRET_WORD_CHAR.test(ch);
 
@@ -38,7 +36,7 @@ function trimmed(token: string): string {
   return token.slice(start, end);
 }
 
-/** §5.2 value-like token (see ruleset.ts). */
+/** §5.2 value-like token (see secret-patterns.ts). */
 function isValue(raw: string): boolean {
   const token = trimmed(raw);
   if (token.length < SECRET_VALUE_MIN) return false;
@@ -61,7 +59,7 @@ function jwtStart(text: string, start: number, end: number): number {
   return -1;
 }
 
-/** `sec-jwt` over the runs of `JWT_RUN` (see ruleset.ts), linear in the text. */
+/** `sec-jwt` over the runs of `JWT_RUN` (see secret-patterns.ts), linear in the text. */
 function hasJwt(text: string): boolean {
   if (!text.includes(JWT_PREFIX)) return false;
   const runs = matchesOf(JWT_RUN, text).map((m) => ({ start: m.index, end: m.index + m[0].length }));
@@ -77,7 +75,7 @@ function hasJwt(text: string): boolean {
   return false;
 }
 
-/** `sec-url-credentials` anchored at each `://` (see ruleset.ts), linear in the text. */
+/** `sec-url-credentials` anchored at each `://` (see secret-patterns.ts), linear in the text. */
 function hasUrlCredentials(text: string): boolean {
   for (let i = text.indexOf(URL_NEEDLE); i >= 0; i = text.indexOf(URL_NEEDLE, i + 1)) {
     let letter = false;

@@ -55,6 +55,10 @@ export type ErrorCode =
   | "scope-mismatch"
   | "already-active"
   | "predecessor-not-confirmed"
+  // An answer to an ask from a front end (architecture.md §17.6a).
+  | "ask-closed"
+  | "superseded"
+  | "approval-page-only"
   | "source-conflict"
   | "source-control-char"
   | "source-too-large"
@@ -141,6 +145,10 @@ export interface ErrorExtra {
   current?: string;
   /** Server text: what the caller can do instead (`409 not-auto-adopted`; on a 401 always `UNAUTHORIZED_REMEDY`). */
   remedy?: string;
+  /** How the ask was closed, only with `ask-closed` (architecture.md §17.6a). */
+  outcome?: "confirmed" | "rejected" | "dismissed" | "adopted";
+  /** The page that decides instead, only with `approval-page-only` (architecture.md §17.6a). */
+  approval_url?: string;
   /** At most `MAX_ISSUES` of them (architecture.md 6.6, D429). */
   issues?: readonly unknown[];
   /** How many issues there were, only when `issues` holds the first `MAX_ISSUES` of more. */

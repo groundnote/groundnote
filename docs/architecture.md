@@ -25,7 +25,9 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
    person), from `src/approval/**`, and through `attest()` in `src/decision/attest.ts` from
    `POST /ops/rules/:scope/:id/attest` in `src/ops/app.ts` (a person's confirmation on use, §17.6, V3b) and from
    `rule_attest` in `src/mcp/tools/rule-attest.ts`, a person grant only, after the person's own answer in the client
-   (MCP elicitation, §17.6, V3c). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
+   (MCP elicitation, §17.6, V3c), and through `answerAsk()` in `src/decision/answer-ask.ts` from
+   `POST /v1/asks/:id/answer` alone, a person's answer to an open ask that a front end the operator configured vouches
+   for (§17.6a, D500). **Policy:** `adopt()` and `retract()` in `src/decision/policy/**`; `adopt()` runs only
    inside `intake()`, the source follow-up, the trust follow-up or the approval rerun (approval-modes.md §2, D455; ops
    socket only), after `classify()`, and knows only `proposed → confirmed` for a checked quote,
    without `supersedes`, without a mandatory exception and under the daily limit; `retract()` only
@@ -82,10 +84,10 @@ agents use the MCP surface: [agents.md](agents.md). Feeders, chats and source ve
 | `src/domain/` | `schemas.ts` (shared Zod), `ids.ts` (ids, refs, scope from id), `time.ts` (zone, today, age), `sources.ts`, `source-origin.ts` (`isMediated`, a leaf, D494), `quote-check.ts`, `proposals.ts` (only writer of `status='proposed'`), `rules.ts` (read paths, visibility), `provenance.ts` | db, config, search |
 | `src/decision/` | `decide.ts` — the person path, only writer of `rejected` and `rejected_fts`; `rejected-similar.ts`; `policy/**` — the policy path (approval-modes.md §14): `intake.ts`, `classify.ts`, `resolve.ts`, `sender.ts`, `ruleset.ts`, `adopt.ts`, `retract.ts`, `source-refresh.ts` (feeders.md §13). Together the only writers of `confirmed`/`superseded` and of `decision` rows | db, domain, search, config; `policy/**` also security |
 | `src/search/` | `schemas.ts` (search request/response), `stage-a.ts` (wires the lexical module), `lexical/` (the stage a module, `docs/search/lexical.md`), `stage.ts` (`SearchStage`), `filter.ts`, `duplicates.ts` (duplicate lookup of proposals, approval and decision), `graph-links.ts` (counted links), `bundle.ts`, `line.ts`, `excerpt.ts`, `search.ts`, `feedback.ts`; `rows.ts`, `terms.ts`, `variants.ts`, `fts-query.ts`, `stopwords.ts` are the single-index helpers | db, domain/schemas, domain/ids, domain/time, graph (read) |
-| `src/text/` | `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset since `r9`, now `r11`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
-| `src/security/` | `untrusted.ts` (units, boundary, escaping), `model-output.ts` (model-facing rendering of results, `untrusted` markers), `injection-signals.ts` (warning signals, never a gate) | domain/ids, graph/ids |
+| `src/text/` | `scan.ts`: how the scans of foreign text read it (`stickyAt`, `matchesOf`, `joinSpacedLetters`, the mark and digit doubts), hashed through the ruleset; imports nothing. `skeleton.ts`: `skeleton()` (its steps and tables are part of the ruleset since `r9`, now `r11`, hashed through `src/decision/policy/ruleset.ts`), `nameSkeleton()` (the case-closed key of names in the graph), the look-alike and invisible-format tables, `hasMixedScript`, `hasUnusualCharacter` (D251, D256) | — |
+| `src/security/` | `untrusted.ts` (units, boundary, escaping), `model-output.ts` (model-facing rendering of results, `untrusted` markers), `injection-signals.ts` (warning signals, never a gate), `secrets.ts` (`findSecrets`, the credential scan; imports `secret-patterns.ts`, `text/scan.ts`, `text/skeleton.ts`), `secret-patterns.ts` (its patterns, hashed through the ruleset; imports `text/scan.ts`) | domain/ids, graph/ids, text |
 | `src/backup/`, `src/export/` | `run.ts` (backup run, 11.1), `probe.ts` (restore probe, 11.2), `verify.ts`, `restore.ts`, `fetch.ts`, `compare.ts`, `inspect.ts`, `runner.ts`, `directory.ts` (checked target directories, `writeNew`, `tempPath`), `snapshot.ts`, `snapshot-worker.ts` (consistent SQLite snapshot), `schemas.ts` (`RunAnswer`, `ProbeAnswer`, `Check`) (backup run, probe, verify and restore, section 11); `export.ts`, `format.ts`, `tar.ts` (section 4.4) | config, db, domain (`export` only: db, domain) |
-| `src/auth/` | `access-jwt.ts`, `credentials.ts`, `digest.ts`, `session.ts` (dev session), `service-bearer.ts`, `identity.ts`, `scope-check.ts` (pipeline), `csrf.ts`, `challenge.ts` (WWW-Authenticate) | config, db |
+| `src/auth/` | `access-jwt.ts`, `credentials.ts`, `digest.ts`, `session.ts` (dev session), `service-bearer.ts`, `identity.ts`, `delegate-proof.ts` (the signed proof of a front end), `delegate.ts` (the person it names, D500), `scope-check.ts` (pipeline), `csrf.ts`, `challenge.ts` (WWW-Authenticate) | config, db |
 | `src/http/` | `app.ts` (`createApp(deps)`), `errors.ts` (`ApiError`, codes, `onError`), `routes/*.ts`; `routes/mcp.ts` is the only file that imports `src/mcp/server.ts` | all except mcp |
 | `src/graph/` | (graph.md) `normalize.ts`, `resolve.ts`, `entities.ts` (only writer of agent entity versions), `closure.ts`, `fts.ts`, `tree.ts`, `links.ts` (proposed links, computed links), guidance (`path`, `next`, `remedy`) | db, config, domain |
 | `src/structure/` | (graph.md) `review.ts` — the **only** writer of `review` rows and of approval entity versions (confirm, revert, archive) | db, domain, graph |
@@ -109,6 +111,7 @@ so tests run in-process (local RSA key + `createLocalJWKSet`).
 - AT1 the transitive relative-import closure of `src/mcp/**` contains no file in `src/decision/**`
   outside `src/decision/policy/**` (slice A; AT1b keeps `policy/**` itself away from `decide.ts`).
 - AT2 `src/decision/**` outside `policy/` is imported only by `src/http/routes/decision.ts`,
+  `src/http/routes/asks.ts` (of the person path only `src/decision/answer-ask.ts`, §17.6a, D500),
   `src/domain/kinds/state-port.ts`, `src/approval/**`, `src/ops/app.ts` and `src/mcp/tools/rule-attest.ts`, the last
   two of the person path only `src/decision/attest.ts` (§17.6, V3b, V3c), and by `src/main.ts`, of the person path only
   `src/decision/discard-apply.ts` and `src/decision/discard-attest.ts` (D465); AT2c/AT2d bound the importers of
@@ -170,6 +173,11 @@ const Config = z.object({
     aud_mcp: z.string().min(1), aud_approval: z.string().min(1), aud_api: z.string().min(1),
     aud_mcp_agent: z.string().min(1).optional(),        // agents' own Access app in front of /mcp (§5.1)
     agent_emails: z.array(LowercaseAsciiEmail).min(1).max(20).optional(),  // unique; only together with aud_mcp_agent
+    delegate: z.object({                                // a front end that vouches for the person who answers an ask (§5.1, §17.6a, D500)
+      aud: z.string().min(1),                           // what its proofs name as their receiver
+      keys: z.array(PublicEcP256Jwk).min(1).max(2),     // public only: a private part refuses the start
+      scopes: z.array(ScopeName).min(1),                // unique, each one of `scopes`
+    }).strict().optional(),
   }).strict().refine(distinctAuds).refine(agentPair).optional(),  // distinctAuds: all set aud_* pairwise different, aud_mcp_agent included
   search: z.object({
     synonyms: z.array(z.array(z.string().min(1)).min(2)).default([]),  // groups, case-insensitive
@@ -694,6 +702,16 @@ normalized (CRLF, CR, NEL, U+2028, U+2029 → LF) and its Markdown/HTML characte
 | `approval` | `/approval/*`, `POST /v1/rules/:id/decision`, `POST /v1/rules/bulk-decision`, `POST /v1/rules/bulk-revoke`, `POST /v1/reviews`, `POST /v1/entities/:id/archive`, `GET /v1/redactions/preview`, `POST /v1/redactions` | JWT, aud `aud_approval` | session cookie from `/approval/login` | person | read, decide, redact |
 | `api` | other `/v1/*` | JWT, aud `aud_api` (person or Access service token) **or** service bearer | service bearer | person, service | read, propose |
 
+**`delegate`** (optional, `access.delegate`, D500) is no fourth sign-in but a narrower way for two paths only,
+`GET /v1/asks` and `POST /v1/asks/:id/answer` (17.6a), in cloudflare-access mode, persons only, and of the rights only
+`decide` for the operations `list_asks` and `answer_ask`, which no other channel admits. A front end of the operator's
+signs one proof per request (header `x-groundnote-proof`, `v2.<payload>.<signature>`, ECDSA P-256 with SHA-256; the
+payload names receiver, method, path with query, hash of the body, the person's e-mail, at most 60 s and an id used
+once; [configuration.md](configuration.md)). On these paths only the proof counts, never a cookie, an Access JWT or a
+bearer; without the block both answer `401`. The type `DelegateCaller` is no `Caller`, so no other route can take one.
+`search_log` stores its rows as `approval`, a person's decision (its CHECK names five channels, `mcp`, `api`, `approval`,
+`proactive` and `task`, and no `delegate`; the operation tells them apart); the process log says `delegate`.
+
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
 with it is refused ([redaction.md](redaction.md) 5.1).
 
@@ -743,6 +761,11 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
    kinds `access-agent` and `agent-bearer` (4.2); an agent grant whose `expires_at` is not after now (app clock), or
    cannot be read as an instant, → **401** `unauthorized`, process log `access-denied` with the grant id and
    `reason: "grant-expired"`.
+   Delegate (D500, `src/http/delegate-auth.ts`, `src/auth/delegate.ts`): signature, receiver, method, path and time
+   before a byte of the body is read; then the body limit, the hash of the body, the time again and the single use of
+   the proof; then the active person grant of `sub`, never one in `access.agent_emails`. Every refusal is the same
+   **401**, the reason (`proof-expired`, `proof-replayed`, …) only in the process log. The grant's scopes are cut to
+   `access.delegate.scopes`, so any other is `403 scope-not-allowed` in step 2.
 2. Parse the body/query (Zod; **400 validation-failed**). Every requested scope — from parameters
    **and** from the id of every ref — must be in `grant.scopes`. Else **403 scope-not-allowed**,
    identical whether the scope exists or not.
@@ -753,7 +776,8 @@ dev token. Both a JWT header and a bearer on one request → 401. Dev tokens are
 4. The operation's right (read: search/read/list/provenance/status/feedback; propose:
    propose/store_source; decide: decide) must be in the channel's max rights **and** in
    `grant.rights`. Else **403 channel-not-allowed**. For an agent the operation must also be in
-   `AGENT_OPERATIONS` (5.4), else **403 channel-not-allowed** (D433).
+   `AGENT_OPERATIONS` (5.4), else **403 channel-not-allowed** (D433). `list_asks` and `answer_ask` run on `delegate`
+   only, and nothing else does (D500).
 5. Open every touched scope (4.3; **503 scope-locked**). Execute.
 6. Log one `search_log` row in **every** touched scope (same `id` for all), including outcomes
    404/409/422. Denials in steps 1–4 go to the process log only (grant id, channel, code).
@@ -983,6 +1007,8 @@ part of the proof of slice G4 (15.6).
 | POST | `/v1/rules/:id/decision` | approval | decide | `DecisionRequest` (JSON or form) → 200 `{ref, status}` / form: 303 to `/approval/rules/:id` |
 | POST | `/v1/rules/bulk-decision` | approval | decide | `BulkDecisionRequest` (JSON or form) → 200 `{refs, status}` / form: 303 to `/approval/exceptions`; all or none (approval-modes.md §10) |
 | POST | `/v1/rules/bulk-revoke` | approval | decide | `BulkRevokeRequest` `{scope, reason, rules}` (JSON or form) → 200 `{refs, status: "superseded"}` / form: 303 to `/approval/auto?scope=…&revoked=<id>@<n>`; only adoptions without a person, all or none (approval-modes.md §10, D478) |
+| GET | `/v1/asks?scope=&limit=` | delegate | decide | `limit` 1–20, default 5 → `AsksOut` `{items: AskItem[], more}`, newest first (17.6a, D500) |
+| POST | `/v1/asks/:id/answer` | delegate | decide | `{scope, ref, answer: "yes" \| "no"}` → 200 `{ref, outcome: "confirmed" \| "rejected", decided_at}` (17.6a, D500) |
 | POST | `/v1/search` | api | read | `SearchRequest` → 200 `SearchResponse` |
 | POST | `/v1/search/:search_id/feedback` | api | read | `FeedbackRequest` → 201 `{stored}` |
 | GET | `/v1/rules?scope=&status=&relation=&limit=&after=` | api | read | → `{scope, rules: RuleVersionOut[], next: string \| null}` |
@@ -1039,6 +1065,8 @@ const Status   = z.enum(["proposed", "confirmed", "superseded", "rejected"]);
 const ErrorBody = z.object({ error: z.string(), message: z.string().optional(),
                              current: RuleRef.optional(), issues: z.array(z.unknown()).max(20).optional(),
                              issues_total: z.number().int().positive().optional(), truncated: z.literal(true).optional(),
+                             outcome: z.enum(["confirmed", "rejected", "dismissed", "adopted"]).optional(),  // ask-closed (17.6a)
+                             approval_url: z.string().optional(),  // approval-page-only (17.6a)
                              remedy: z.string().optional() });   // issues: the first 20; with more, issues_total and truncated (6.6, D429)
 ```
 
@@ -1402,6 +1430,7 @@ Body `ErrorBody`. Codes are stable API.
 | 404 | `not-found` | unknown id/search in an allowed scope; any rejected rule outside approval |
 | 409 | `version-outdated` · `already-decided` · `predecessor-not-confirmed` | with `current` |
 | 409 | `not-auto-adopted` | retract of a rule a person confirmed or reviewed, or of a proposal; with `current` (approval-modes.md §8). Also the bulk revoke of such a rule (approval-modes.md §10, D478) |
+| 409 | `ask-closed` · `approval-page-only` · `superseded` | `POST /v1/asks/:id/answer` (17.6a, D500): the ask is closed, with `outcome` · only the approval page decides the statement, with `approval_url` · another statement or a revoke ended it, with `current` |
 | 409 | `other-scope` | a bulk revoke names a rule of another scope; named in `message`, without `current` (approval-modes.md §10, D478) |
 | 422 | `secret-detected` | the proposal contains credentials; nothing stored, nothing of the value in the answer (approval-modes.md §5.2) |
 | 409 | `source-conflict` | repeat whose `thread` or `auth` differs, or an id with a tombstone; with `new_version=refuse` and in MCP `source_store` (section 9) also a repeat with other content; one generic `message`, reason only in the process log (6.2, feeders.md §6.1) |
@@ -10753,7 +10782,8 @@ statement is `proposed`, so an agent's default search (`include_proposals: false
    agent grants; `src/trust/asks.ts` imports nothing of `src/decision/**`. A person grant confirms on the approval
    channel (5.3: session, same origin, `csrf`) or attests on use (17.6) through `attest()` in `src/decision/attest.ts`,
    from the operator's CLI (ops socket, a terminal) or from `rule_attest` on `mcp` (person grant with `decide`, the
-   person's own answer in the client by MCP elicitation). `attest()` is the only file of `src/decision/**` besides the
+   person's own answer in the client by MCP elicitation), or answers the ask in a front end the operator configured
+   (17.6a, `answerAsk()` in `src/decision/answer-ask.ts`, D500). `attest()` is the only file of `src/decision/**` besides the
    policy intakes that `src/mcp/**` reaches (AT1 changes with V3c); no agent grant ever reaches it. The request is
    closed inside the transaction of that decision.
 3. **Two grounds, opt-in, mode-independent.** Without a person a proposal becomes `confirmed` only by the ground
@@ -10799,7 +10829,7 @@ export const Trust = z.object({
 
 | `basis` | Newest `confirm` or `review` decision of the current status |
 |---|---|
-| `operator_on_use` | origin `grant`, `person:*`, and a `trust_ask` row with its `decision_id` or a reason starting `attest:` (17.6); for a rule the policy had adopted, the person's `review` of `attest()` counts the same (V3a, V3b) |
+| `operator_on_use` | origin `grant`, `person:*`, and a `trust_ask` row with its `decision_id` (the form, bulk and the answer of 17.6a alike) or a reason starting `attest:` (17.6); for a rule the policy had adopted, the person's `review` of `attest()` counts the same (V3a, V3b) |
 | `person` | origin `grant`, `person:*`, neither of the two |
 | `operator_self` · `two_sources` | origin `auto`, its classification has `trust` `operator-self` · `two-sources` (17.5) |
 | `policy` | origin `auto`, classification without `trust` (modes A and B) |
@@ -11268,9 +11298,14 @@ after the MCP rate limiter (6.6, `rate-limited`):
 
 | Limit | Agent grant | Person grant | `limit` in the error |
 |---|---|---|---|
-| open asks of the grant in the scope | 10 | 20 | `open` |
+| open asks of the grant in the scope that a person can still decide | 10 | 20 | `open` |
 | new asks of the grant in the scope per zone day (an `existing: true` answer counts, writes nothing) | 10 | 50 | `day`, with `retry_after_s` to the next zone midnight |
-| open asks in the scope, all grants | 200 | 200 | `scope` |
+| open asks in the scope that a person can still decide, all grants | 200 | 200 | `scope` |
+
+An ask whose statement nobody can decide any more (redacted, superseded, rejected, replaced; `undecidableOf` in
+`src/trust/undecidable.ts`) stays open until a person dismisses it but takes no place (D500): before, every replaced
+statement cost a place for good. A statement only the approval page decides still counts. So the page can list more
+than 200 open asks, the surplus only to be dismissed.
 
 **Attest**, one transaction, first failure wins, nothing written on a failure:
 
@@ -11324,7 +11359,7 @@ decision; no migration, the reason `attest:cli` names the way). Check 7 (redacti
 text is never compared and `redacted` is reachable; a replaced, retracted or revoked rule, or a proposal its successor
 replaced, answers `superseded` (409, `current`, the own ref when the successor is gone) before the version is compared,
 as the ask does. Check 8 counts the grant's `confirm` and `review` decisions with a reason `attest:*` of the zone day in
-the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest:`.
+the scope file (17.9 S5); no form, API, bulk or retract reason may start `attest:`, nor `answer:` (17.6a).
 
 **Errors of `rule_ask_operator`:**
 
@@ -11372,8 +11407,9 @@ exception or a conflict are confirmed only on the approval page: give the person
 | `GET /approval/rules/:id` | block "Asked by agents": open and closed asks of the rule |
 | `POST /approval/asks/:id/dismiss` | same origin and `csrf` (5.3), right `decide`; closes with `dismissed`, writes no decision, and stops every trust ground for that version until a newer source version (17.3 condition 1a) |
 
-Confirm and reject on the page are the existing forms and `POST /v1/rules/:id/decision`. Besides the page only
-`attest()` decides (CLI, `rule_attest`), and only `confirm` (or `review` of an adopted rule); rejecting stays on the page.
+Confirm and reject on the page are the existing forms and `POST /v1/rules/:id/decision`. Besides the page `attest()`
+decides (CLI, `rule_attest`), and only `confirm` (or `review` of an adopted rule), and `answerAsk()` an open ask with
+yes or no (17.6a).
 The asks page names the asking grant's kind (person or agent).
 
 As built (V3a-2): the page needs `scope` like the exceptions page and runs the scope check of `list_proposals`; why
@@ -11389,6 +11425,115 @@ id is looked up in that scope's file only, so an id of another scope file answer
 and a scope outside the grant answers `403 scope-not-allowed` whatever the id; a closed ask answers `409
 already-decided`; success is `303` to the asks page. `search_log` writes `list_proposals` for the page and `decide`
 with the ask's rule ref. `approval_url` of `rule_ask_operator` is `<public_url>/approval/asks?scope=<scope>`.
+
+### 17.6a Answering an ask in a front end of the operator's (`access.delegate`, D500)
+
+A person who works in another front end sees the open asks there and answers yes or no. The front end signs that it is
+this person (5.1, `delegate`); everything else is checked here. Routes `src/http/routes/asks.ts`, both only with a proof.
+
+```ts
+const AskItem = z.object({ id: z.number().int().min(1), scope: ScopeName,
+  ref: RuleRef,                                  // the current version: exactly what an answer decides
+  asked_at: Instant, reason: z.string(),         // foreign text, as stored: the front end escapes and frames it; empty while the text is held
+  statement: z.string(), quote: z.string(), said_at: Instant,
+  source: z.object({ kind: z.string(), title: z.string().nullable(), sender: z.string().nullable(), link: z.string().nullable() }).strict(),
+  confirms: Confirms.nullable(),                 // what a yes confirms besides the statement, all of it to be shown; null: held, or not to be shown in full, then decidable is false
+  quote_doubted: z.boolean(),                    // exception quote-support: the person compares statement and quote
+  decidable: z.boolean(),                        // false: only the page at approval_url decides
+  approval_url: z.string() }).strict();
+const AsksOut = z.object({ items: z.array(AskItem).max(20), more: z.boolean() }).strict();
+const AnswerRequest = z.object({ scope: ScopeName, ref: RuleRef /* with @n */, answer: z.enum(["yes", "no"]) }).strict();
+const AnswerOut = z.object({ ref: RuleRef /* the version answered, as sent */, outcome: z.enum(["confirmed", "rejected"]), decided_at: Instant }).strict();
+```
+
+**Reading** (`recentAsks`, `src/approval/ask-queries.ts`): newest first; asks on a statement nobody can decide any more
+are left out before `limit` and `more` count. What the default view holds (17.2: `injection`, `secret`, never classified,
+…) is listed without text: `reason`, `statement` and `quote` empty (the asker read the statement and may repeat it),
+`title`, `sender`, `link` and `confirms` null, `quote_doubted` and `decidable` false. One `search_log` row (operation
+`list_asks`).
+
+**What a yes confirms** is the whole version, not its sentence: a promise with a harmless statement and a wrong `due` would
+become a confirmed deadline. `confirms` (`Confirms`, `src/trust/confirms.ts`) therefore names what the statement does not,
+and a front end shows all of it and works out nothing.
+
+```ts
+const Label = z.string().min(1).max(200);        // today's name of an entity or its path "Top › … › Name", never an id, never cut
+const HEAD = { about: z.array(Label).max(5), speaker: Label.nullable(), valid_from: Day.nullable(), expires_on: Day.nullable() };
+const Confirms = z.discriminatedUnion("kind", [
+  z.object({ ...HEAD, kind: z.enum(["rule", "note", "fact", "trait"]) }).strict(),
+  z.object({ ...HEAD, kind: z.literal("commitment"), debtor: Label, creditor: Label.nullable(), due: z.union([Day, z.literal("none")]), due_basis: z.enum(["stated", "derived"]) }).strict(),
+  z.object({ ...HEAD, kind: z.literal("question"), asked_by: Label.nullable(), asked_of: Label.nullable() }).strict(),
+  z.object({ ...HEAD, kind: z.literal("event"), occurred: z.string(), precision: z.enum(["instant", "day", "month"]), participants: z.array(Label).max(5) }).strict(),
+]);
+```
+
+| Field | Left out when it is unremarkable |
+|---|---|
+| kind and the fields of a commitment, question or event | never |
+| `about`: `fact.subject`, `trait.person`, `relations` | a name of three characters or more that stands in the statement as a whole word (`uniqueKey`) and that at most one entity of the scope bears; an alias does not count, since an agent sets it. A relation called otherwise than its entity gives both names |
+| `speaker` | none, or the source's sender (whole line, display name or address) |
+| `valid_from` | the day of `said_at` in the zone of the instance, or the day of the event |
+| `expires_on` | none |
+
+Entities (`src/trust/entity-names.ts`) appear under today's name, with their path while another entity bears the same
+one; a merged one counts as what it went into, an archived one as before. `confirms` is null, so only the page decides,
+where a front end cannot show all: a `resolution`; `key` or `value` set; a mediated source (`isMediated`); a
+`source_link` that no version of the source had; a quote that stands only in an attachment, with a speaker or without: a
+front end names the sender of the mail, not the author of the document; a `speaker` other than the one the source names
+at the quote, if it has segments; a `said_at` on another day (zone) than the place quoted, or than the source where it
+has no segments, by the date of every version of the source (a `manual` one has none), or a place so far into the source
+that it has no day; a relation of a `kind` outside `graph.relation_kinds`: a reader gets it, nothing holds what the
+extraction files against that list, and an account fits into it; a relation whose `ref` is not the ref of an entity,
+also one misspelt, or names a version (`@<n>`) the entity does not have: a reader gets it, and it may be a customer or
+account number; `keywords` or `reading` with payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`,
+`pay-account`, `pay-amount`; words about money, `pay-kw`, do not count); `valid_until` set; a commitment or question no
+longer open, or a commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an
+entity that is missing or erased; a name that cannot be shown for certain: another entity of the same name with the same
+path, an erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a
+letter, digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a
+look-alike word.
+
+**No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the source's
+segments, attachments and participants, and every field of a relation, of the reading fields and of the details of each
+kind stands there once as shown, sent to the page or not shown on purpose, with the reason. A new kind or field does not
+compile without an entry, a new column fails `test/trust/told-fields.test.ts`, which also holds each entry against what
+the rule does. Not shown on purpose are among them `keywords` without payment data, which a reader gets as words to find
+the statement by, `reading` without them, which the search alone reads, `timestamp_s`, `self_stated` and a kind of
+relation from `graph.relation_kinds`; and, outside the version, links that waited for the statement, which pass their
+own check.
+
+**Decidable here** is one rule for reading and answering (`answerabilityOf`, `src/trust/answerable.ts`), in code and not in
+the configuration (invariant 12): the front end shows all that counts. Only the page decides what the default view holds,
+what `confirms` cannot show, a statement with one of the exceptions `contradiction`, `unchecked-quote`, `access`, `large-subtree` or one the code does
+not know, one with an open conflict (17.2) and one that replaces another (a yes would end that one unseen). Unlike
+`rule_attest` (check 6), `payment`, `external-sensitive`, `uncertain`, `volume`, `quality-gate`, `quote-support` and
+`one-off` may be answered: they ask for a person, and a person answers.
+
+| Statement | yes | no |
+|---|---|---|
+| proposal | `confirm` | `reject` |
+| adopted without a person | `review` without change | `revoke`, `valid_until` the later of today (zone) and `valid_from`, as the bulk revoke (`revokedFrom`) |
+
+**Answering** (`answerAsk`, `src/decision/answer-ask.ts`), one transaction that takes the write lock first, with its
+`search_log` row (operation `answer_ask`); the first failure wins and nothing is written: the ask is unknown in this scope
+or of another statement than `ref` → `404 not-found`; it is closed → `409 ask-closed` with `outcome`, before any check of
+the statement, so of two answers the second always hears this; rule or source erased → `409 redacted`; superseded → `409
+superseded`; another version → `409 version-outdated` with `current`; a person had confirmed it → `409 already-decided`;
+not decidable here → `409 approval-page-only` with `approval_url`. The name of an entity is not part
+of the version: renamed since the reading, the answer counts; erased, or with a name that may not be shown, it is `409
+approval-page-only`. Then `decide()`, whose own refusals pass unchanged
+(`already-decided`, `source-version-replaced`, `corroborated`, `proposed-again`). `decided_by` is the person's grant,
+`decided_by_identity` the e-mail of the proof, reason `answer:ask-<id>:yes` or `answer:ask-<id>:no`: with it the ledger
+tells an answer from a form. No other input may start a reason `answer:` (form, API, bulk, retract). `decide()` closes the
+ask with its decision, so a yes reads `operator_on_use` (17.2) with no change to `basisOf`; a rejected statement has no
+basis, and a revoked one keeps that of its adoption.
+
+**Limits.** Reading spends the grant's `requests_per_minute`, answering its `decisions_per_minute`, the same buckets as the
+person's own channels. Refused requests (`401`) count per client address in a bucket of the size of
+`requests_per_minute`. Once it is empty, only a proof that holds still passes, so garbage sent through a proxy the front
+end shares does not lock it out; the rest gets `429` without a log line. These late checks have one budget for all such
+addresses together (`LATE_CHECKS_PER_SECOND`, 50, about 0.2 ms each); with it spent they all get `429`. An address that
+kept to its own budget never draws on it. A body is read (256 KiB) only for a proof whose signature holds.
 
 ### 17.7 Use count and weekly list
 
@@ -11497,6 +11642,10 @@ run's refs never leave the server.
   it, and it answers for the person; and a model with a shell and the person's MCP credential, which can build a client of its own and answer the elicitation itself: the server cannot tell that client from the person's (a residual of the design like R5; agents are told never to call `/mcp` themselves nor to answer an elicitation, AGENTS.md, docs/agents.md); R5: anyone with the ops token is the operator by definition (section 11); the
   terminal of `groundnote rule attest` is only a hurdle against runs without one, a pseudo-terminal or a direct POST to
   `/ops/rules/:scope/:id/attest` passes it, so agents are told never to run or call either (AGENTS.md).
+  A front end (17.6a) reaches `answerAsk()` alone, for an ask that is open and a statement 17.6a lets it decide. Residual
+  R7: whoever controls the front end or its private key can answer for every person with `decide` in `delegate.scopes`;
+  the proof says that the front end vouches, not that the person was there. Bounded by the scopes, the open asks, the
+  exceptions kept on the page and `decisions_per_minute`; every answer carries its reason `answer:` in the ledger.
 - **S2 Operator signals.** Only the sent folder of a mailbox in `operator_mailboxes` read by that feeder (17.3);
   From of a received mail, speaker labels and display names are no signal. Residual R1: whatever lands in Sent without
   the operator's hand: a send-as delegate, an app or agent with `Mail.Send`/`Mail.ReadWrite` (an external mail with a

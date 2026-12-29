@@ -398,7 +398,7 @@ ${reading.applies_when === null ? "" : html`<dt>Applies when</dt><dd>${reading.a
 }
 
 function facts(version: VersionView, grant: string): Html {
-  const relations = version.relations.length === 0 ? "none" : version.relations.map((r) => `${r.kind}: ${r.name}`).join(", ");
+  const relations = version.relations.length === 0 ? "none" : version.relations.map((r) => `${r.kind}: ${r.name}${r.ref === null ? "" : ` (${r.ref})`}`).join(", ");
   const keywords = version.keywords.length === 0 ? "none" : version.keywords.join(", ");
   return html`<dl class="facts">
 <dt>Kind</dt><dd>${KIND_LABEL[version.kind]}</dd>
