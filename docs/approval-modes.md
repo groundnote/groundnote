@@ -405,7 +405,7 @@ letter and space runs, token, word, digit and letter classes); only control flow
 source, `source_auth`, the scope reads of §5.4 and the config; it returns ids only. Code:
 `classify(db, request, {ruleId, now, search, approval})` reads (`readSourceFacts`,
 `readContradictions`) and calls the pure `classifyFacts`; `findSecrets(proposalTexts(request).map(t => t.text))`
-in `secrets.ts` is the §5.2 scan intake runs before `propose()`.
+in `src/security/secrets.ts` is the §5.2 scan intake runs before `propose()`.
 
 - **P** (proposal text): `statement`, `quote`, the source `link` when given, every keyword, every relation
   `name` and `ref`, `speaker`. The link is served with the rule, so credentials in it are a secret like in
@@ -1016,8 +1016,9 @@ of a short PIN could be brute-forced.
 | Path | Owns | May import |
 |---|---|---|
 | `src/config/approval.ts` | `ApprovalConfig`, `MODES`, `SENSITIVE_CLASSES`, `MANDATORY_EXCEPTIONS`, `effectivePolicy` | — |
-| `src/decision/policy/ruleset.ts` | `RULESET`, `RULESET_SHA256`, pattern and keyword tables, normalizer | only `src/text/skeleton.ts`, whose folding tables it re-exports and hashes (D251) |
-| `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `secrets.ts` · `one-off.ts` | mod 97, amount parser, digit-run stream, secret scan, one-off anchor (r11) | ruleset |
+| `src/decision/policy/ruleset.ts` | `RULESET`, `RULESET_SHA256`, pattern and keyword tables, normalizer | only leaves it hashes: `src/text/skeleton.ts` (D251) and `src/text/scan.ts`, which it re-exports, and `src/security/secret-patterns.ts` |
+| `src/decision/policy/iban.ts` · `amount.ts` · `digits.ts` · `one-off.ts` | mod 97, amount parser, digit-run stream, one-off anchor (r11) | ruleset |
+| `src/security/secrets.ts` · `secret-patterns.ts` | the §5.2 secret scan and its patterns, a detector without policy that other areas read as well (D500) | `src/text/scan.ts`, `src/text/skeleton.ts` |
 | `src/decision/policy/sender.ts` | §4 internal/external | config, ruleset, `src/domain/source-origin.ts` (`isMediated`, a leaf without imports, D494) |
 | `src/decision/policy/classify.ts` · `resolve.ts` | §5 (pure) · §2 | db (read), domain, search (duplicates), security (injection signals, combining marks), config |
 | `src/decision/policy/intake.ts` | §6 transaction, `classification` and `secret_finding` writer | the above, `domain/proposals.ts` (`propose`), `src/log.ts` (process log, §13), `src/trust/grounds.ts` and `src/config/feeders.ts` (the trust ground `operator-self`, architecture.md §17.3, V7b) |
@@ -1045,8 +1046,9 @@ Architecture tests (`test/arch/architecture.test.ts`), replacing AT1–AT3 where
   and `src/approval/**`. **AT2c** `src/decision/policy/**` is imported only by
   `src/http/routes/proposals.ts`, `src/http/routes/retract.ts`, `src/mcp/tools/propose-rule.ts`,
   `src/mcp/tools/rule-retract.ts`, `src/http/routes/sample-judge.ts` (D490; `sample-judge.ts` also by `src/main.ts` for its status, D491) and `src/approval/**`, and `source-refresh.ts` only by `src/http/routes/sources.ts` and
-  `src/feeders/ingest.ts` (feeders.md §19); `policy/secrets.ts` also by `src/search/rerank/stage-c.ts`, which scans a
-  passage before it leaves for the judge (D406), and by `src/mcp/tools/rule-ask-operator.ts`, which scans an ask's reason before it is stored (architecture.md §17.6, V3a-1). **AT2d** the named import `propose` of
+  `src/feeders/ingest.ts` (feeders.md §19). The secret scan (`src/security/secrets.ts`) is no file of the policy, so stage
+  c (D406), an ask's reason (architecture.md §17.6, V3a-1) and the names a front end shows (§17.6a) read it without
+  reaching the policy. **AT2d** the named import `propose` of
   `src/domain/proposals.ts` occurs only in `src/decision/policy/intake.ts`.
 - **AT3** `INSERT INTO rule_version` only in `src/domain/proposals.ts` (`'proposed'`),
   `src/decision/decide.ts`, `src/decision/policy/adopt.ts` (`'confirmed'`) and

@@ -37,6 +37,7 @@ import { Relation } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import { duplicateCandidates } from "../../search/duplicates.js";
 import { detectInjectionSignals, onlyPreheaderHidden } from "../../security/injection-signals.js";
+import { namesCredential } from "../../security/secret-patterns.js";
 import { keyedOpposites } from "../../domain/keyed-opposites.js";
 import { amountPatterns, hasAmountInWords } from "./amount.js";
 import { hasDigitRun } from "./digits.js";
@@ -80,7 +81,6 @@ import {
   keywordIn,
   keywordText,
   matchesOf,
-  namesCredential,
   normalize,
   normalizeSkeleton,
   skeleton,

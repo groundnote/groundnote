@@ -1,6 +1,6 @@
 import type { StructureException } from "../../config/approval.js";
 import type { Db } from "../../db/connection.js";
-import { findSecrets } from "../../decision/policy/secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 import { parseEndpoint } from "../../graph/ids.js";
 import { normalize, tokensOf, uniqueKey } from "../../graph/normalize.js";
 import { aliasesOf, isClear, loadEntity, pendingVersions, type EntityRow, type EntityStatus } from "../../graph/read.js";

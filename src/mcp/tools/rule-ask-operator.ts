@@ -4,7 +4,7 @@ import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ruleRef } from "../../domain/ids.js";
 import { searchSettings } from "../../domain/rules.js";
 import { RuleRefInput } from "../../domain/schemas.js";
-import { findSecrets } from "../../decision/policy/secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 import { openAsk, type AskRefusal, type AskResult } from "../../trust/asks.js";
 import { AskOut, AskReason, TRUST_LIMIT } from "../../trust/schemas.js";
 import { usesOf } from "../../trust/uses.js";

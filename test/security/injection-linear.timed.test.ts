@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECRET_SEGMENT_END } from "../../src/decision/policy/ruleset.js";
+import { SECRET_SEGMENT_END } from "../../src/security/secret-patterns.js";
 import { detectInjectionSignals, RULES } from "../../src/security/injection-signals.js";
 import { shapesOf, superlinearShapes, threadCpuMs } from "../support/linear.js";
 

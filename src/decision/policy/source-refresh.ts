@@ -8,7 +8,7 @@ import { ruleRef } from "../../domain/ids.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { requestOf as storedRequestOf, type StoredRow } from "../../domain/kinds/stored-request.js";
 import type { ProposeContext } from "../../domain/proposals.js";
-import { jamieWindows, quoteInWindow, quoteSpan, sourceQuoteSearch, type JamieWindow } from "../../domain/quote-check.js";
+import { jamieWindows, labelAtQuote, quoteInWindow, sourceQuoteSearch, type JamieWindow } from "../../domain/quote-check.js";
 import { hasTombstone, readSourceVersion, type VersionSegment } from "../../domain/source-read.js";
 import type { SourceChange, SourceRequest } from "../../domain/source-schemas.js";
 import { recordSourceEvent, storeSource, type StoreSourceResult } from "../../domain/sources.js";
@@ -21,7 +21,7 @@ import { insertClassification, resolveWithLimit, type IntakeContext, type Standi
 import { NO_BRAKE_READ, NO_CONFLICT_READ, resolve, type Resolution } from "./resolve.js";
 import { brakeOf } from "../../trust/sample.js";
 import { RULESET } from "./ruleset.js";
-import { findSecrets } from "./secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 import type { QualityGatePort } from "../../contracts/ports.js";
 
 /**
@@ -188,19 +188,16 @@ function suspectLabel(label: string | null): { exceptions: MandatoryException[];
   return findSecrets([label]).length > 0 ? { exceptions: ["uncertain"], patterns: ["speaker-suspect"], detector: [] } : null;
 }
 
-/** §13.2: "said by" is the label of the first segment the quote touches, in the same window as the quote check. */
-function labelAtQuote(run: Refresh, row: RuleRow, segments: readonly VersionSegment[], windows: Windows): { label: string | null } | null {
-  const window = run.kind === "jamie" ? (windows(timestampOf(row))?.core ?? []) : segments;
-  const span = quoteSpan(window, row.quote);
-  if (span === null) return null;
-  return { label: window.find((s) => s.n === span.first)?.speaker ?? null };
+/** §13.2: "said by", read in the same window as the quote check. */
+function labelOf(run: Refresh, row: RuleRow, segments: readonly VersionSegment[], windows: Windows): { label: string | null } | null {
+  return labelAtQuote(run.kind === "jamie" ? (windows(timestampOf(row))?.core ?? []) : segments, row.quote);
 }
 
 /** The label a clean or suspect step 2 acts on, or null when step 2 does not apply to this rule. */
 function changedLabel(run: Refresh, row: RuleRow): { label: string | null } | null {
   if (run.kind === "mail" || !(run.changes.includes("speakers") || run.changes.includes("text"))) return null;
-  const before = labelAtQuote(run, row, run.before, run.windowsBefore);
-  const after = labelAtQuote(run, row, run.after, run.windowsAfter);
+  const before = labelOf(run, row, run.before, run.windowsBefore);
+  const after = labelOf(run, row, run.after, run.windowsAfter);
   if (before === null || after === null) return null;
   return before.label !== after.label && after.label !== row.speaker ? after : null;
 }

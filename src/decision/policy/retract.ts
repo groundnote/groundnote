@@ -6,7 +6,7 @@ import { tombstoneOf } from "../../domain/redacted.js";
 import { Day } from "../../domain/schemas.js";
 import { todayIn } from "../../domain/time.js";
 import type { LexicalOptions } from "../../search/lexical/options.js";
-import { findSecrets } from "./secrets.js";
+import { findSecrets } from "../../security/secrets.js";
 
 /** Body of `POST /v1/rules/:id/retract` (docs/approval-modes.md §8). */
 export const RetractRequest = z

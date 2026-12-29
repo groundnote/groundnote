@@ -231,6 +231,15 @@ export function quoteSpan(segments: readonly WindowSegment[], quote: string): Sp
 }
 
 /**
+ * Who says the quote: the speaker label of the first segment it touches (docs/feeders.md §13.2), null for a segment
+ * without one; null when the quote stands in none of them.
+ */
+export function labelAtQuote(segments: readonly SpokenSegment[], quote: string): { label: string | null } | null {
+  const span = quoteSpan(segments, quote);
+  return span === null ? null : { label: segments.find((s) => s.n === span.first)?.speaker ?? null };
+}
+
+/**
  * `quoteSpan` over the stored `lines` forms of a chat version, so a right quote does not normalize the
  * whole day. A form over the budget ends the search like a spent budget.
  */

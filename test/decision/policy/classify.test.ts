@@ -30,7 +30,7 @@ import {
   rulesetCanonicalJson,
   SCAN_MAX_CHARS,
 } from "../../../src/decision/policy/ruleset.js";
-import { findSecrets } from "../../../src/decision/policy/secrets.js";
+import { findSecrets } from "../../../src/security/secrets.js";
 import { jamieRequest, mailRequest } from "../../domain/sources-fixtures.js";
 import { closeStores, insert, NOW, openStores, seededScope, tempDir, version, type Stores } from "../../support/db.js";
 import { validConfig } from "../../support/config.js";

@@ -292,7 +292,7 @@ redirect to `/approval/structure?scope=…&done=bulk&n=<count>`.
 
 | Path | Owns | May import |
 |---|---|---|
-| `src/structure/policy/classify.ts` | §3, reads only | config, db, graph (read, resolve, normalize, ids), security (injection), `decision/policy/secrets.ts` |
+| `src/structure/policy/classify.ts` | §3, reads only | config, db, graph (read, resolve, normalize, ids), security (injection, secrets) |
 | `src/structure/policy/adopt.ts` | `structure_classification`, `structure_adoption`, §6 | classify, config, db, domain/time, graph (read), log |
 | `src/structure/policy/intake.ts` | §2, the only caller of `createEntity`, `moveEntity`, `updateEntity`, `proposeLink` | the above, graph (entities, links) |
 | `src/structure/policy/requests.ts` | `INSERT INTO move_request` | db, graph (ids, read) |
@@ -301,7 +301,7 @@ redirect to `/approval/structure?scope=…&done=bulk&n=<count>`.
 - **AT1** the import closure of `src/mcp/**` holds `src/structure/policy/**` and no other file of
   `src/structure/**`.
 - **AT1c** the closure of `src/structure/policy/**` holds no file of `src/structure/**` outside it, of
-  `src/decision/**` outside `src/decision/policy/secrets.ts` and `ruleset.ts`, of `src/approval/**`,
+  `src/decision/**`, of `src/approval/**`,
   `src/http/**`, `src/mcp/**`.
 - **AT2b** `src/structure/**` outside `policy/` is imported only by `src/http/routes/structure.ts` and
   `src/approval/**`. **AT2e** `src/structure/policy/**` is imported from outside only by

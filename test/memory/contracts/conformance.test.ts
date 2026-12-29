@@ -1,4 +1,4 @@
-import { findSecrets } from "../../../src/decision/policy/secrets.js";
+import { findSecrets } from "../../../src/security/secrets.js";
 import { ContextPack, ExtractionResult } from "../../../src/contracts/extraction.js";
 import {
   FakeEntryReadPort,
