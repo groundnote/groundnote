@@ -1,0 +1,226 @@
+import { z } from "zod";
+import { DETAILS, type EntryKind } from "../contracts/kinds.js";
+import type { Db } from "../db/connection.js";
+import { jamieWindows, labelAtQuote, type SpokenSegment } from "../domain/quote-check.js";
+import { Day, Relation } from "../domain/schemas.js";
+import { isMediated } from "../domain/source-origin.js";
+import { dayInZone } from "../domain/time.js";
+import { parseEntityRef } from "../graph/ids.js";
+import { uniqueKey } from "../graph/normalize.js";
+import { charCount } from "../search/terms.js";
+import { admissible, entityNames, type EntityNames } from "./entity-names.js";
+import { fromAddress } from "./grounds.js";
+
+/*
+ * What a yes confirms besides the statement (architecture.md §17.6a): it confirms the whole version, so a front end shows
+ * these fields too, or the approval page decides. What is unremarkable is left out here, because only the server knows the
+ * zone, the source and the entities; a front end shows all it gets and works out nothing.
+ */
+
+const Label = z.string().min(1).max(200);
+const HEAD = {
+  /** Whom or what the entry stands with, without the names its statement holds already. */
+  about: z.array(Label).max(5),
+  /** `null`: nobody named, or the source's sender. */
+  speaker: Label.nullable(),
+  /** `null`: the day it was said, or the day of the event. */
+  valid_from: Day.nullable(),
+  expires_on: Day.nullable(),
+};
+export const Confirms = z.discriminatedUnion("kind", [
+  z.object({ ...HEAD, kind: z.enum(["rule", "note", "fact", "trait"]) }).strict(),
+  z.object({ ...HEAD, kind: z.literal("commitment"), debtor: Label, creditor: Label.nullable(), due: z.union([Day, z.literal("none")]), due_basis: z.enum(["stated", "derived"]) }).strict(),
+  z.object({ ...HEAD, kind: z.literal("question"), asked_by: Label.nullable(), asked_of: Label.nullable() }).strict(),
+  z.object({ ...HEAD, kind: z.literal("event"), occurred: z.string(), precision: z.enum(["instant", "day", "month"]), participants: z.array(Label).max(5) }).strict(),
+]);
+export type Confirms = z.infer<typeof Confirms>;
+
+type DetailsOf<K extends EntryKind> = z.infer<(typeof DETAILS)[K]>;
+/** The shown name of an entity ref; undefined where none may be shown, which `Confirms` then refuses. */
+type LabelOf = (ref: string) => string | undefined;
+
+interface Told {
+  /** What is left of the details once every field is told or left out on purpose: a new field does not compile. */
+  rest: Readonly<Record<string, never>>;
+  /** Fields left out on purpose. */
+  leftOut?: readonly unknown[];
+  /** Entity refs for `about`. */
+  about?: readonly string[];
+  /** The calendar day an event happened, when it names one. */
+  day?: string | null;
+  /** The fields of this kind alone. */
+  own?: Readonly<Record<string, unknown>>;
+}
+type Teller = (details: unknown, label: LabelOf, zone: string) => Told | null;
+/** `null` in place of a teller, or as its answer: only the approval page can show it. */
+export type KindTable = Readonly<Record<EntryKind, Teller | null>>;
+
+function told<K extends EntryKind>(kind: K, teller: (details: DetailsOf<K>, label: LabelOf, zone: string) => Told | null): Teller {
+  return (stored, label, zone) => {
+    const details = DETAILS[kind].safeParse(stored);
+    return details.success ? teller(details.data as DetailsOf<K>, label, zone) : null;
+  };
+}
+
+/** Every kind is listed, so a new one does not compile until someone has decided what a yes to it confirms. */
+export const TELL: KindTable = {
+  rule: told("rule", () => ({ rest: {} })),
+  note: told("note", () => ({ rest: {} })),
+  // `key` is a machine's name for the fact and steers the contradiction check; nobody can judge it from a front end.
+  fact: told("fact", ({ subject, key, value, ...rest }) => (key === null && value === null ? { rest, about: [subject] } : null)),
+  // No answer to a reader holds `self_stated`.
+  trait: told("trait", ({ person, key, value, self_stated, ...rest }) => (key === null && value === null ? { rest, leftOut: [self_stated], about: [person] } : null)),
+  // Its own rationale, a second quote, alternatives, those who decided: a second page of text.
+  resolution: null,
+  commitment: told("commitment", ({ debtor, creditor, due, due_basis, state, handoff, ...rest }, label) =>
+    state === "open" && handoff === null ? { rest, own: { debtor: label(debtor), creditor: creditor === null ? null : label(creditor), due, due_basis } } : null,
+  ),
+  question: told("question", ({ asked_by, asked_of, state, answered_by, ...rest }, label) =>
+    state === "open" && answered_by === null ? { rest, own: { asked_by: asked_by === null ? null : label(asked_by), asked_of: asked_of === null ? null : label(asked_of) } } : null,
+  ),
+  event: told("event", ({ occurred, precision, participants, ...rest }, label, zone) => {
+    const day = precision === "month" ? null : precision === "day" ? occurred : dayInZone(new Date(occurred), zone);
+    return { rest, day, own: { occurred, precision, participants: [...new Set(participants.map(label))] } };
+  }),
+};
+
+interface VersionRow {
+  kind: EntryKind;
+  statement: string;
+  source_id: string;
+  quote: string;
+  timestamp_s: number | null;
+  source_link: string | null;
+  said_at: string;
+  speaker: string | null;
+  relations: string;
+  valid_from: string;
+  valid_until: string | null;
+  expires_on: string | null;
+  details: string | null;
+  source_kind: string;
+  sender: string | null;
+  feeder: string;
+}
+
+const WORDS_OF = /\S+/gu;
+const LETTER_OR_DIGIT = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether the name stands in the text as whole words, both read as the graph compares names. What touches it without a
+ * space must hold no letter or digit, so neither `Nordwind` nor `Nord-Süd` nor `nord.example` names `Nord`.
+ */
+function standsIn(statement: string, name: string): boolean {
+  const text = uniqueKey(statement);
+  const wanted = uniqueKey(name);
+  const words = [...text.matchAll(WORDS_OF)].map((word) => ({ from: word.index, to: word.index + word[0].length }));
+  for (let at = text.indexOf(wanted); at >= 0; at = text.indexOf(wanted, at + 1)) {
+    const end = at + wanted.length;
+    const from = words.findLast((word) => word.from <= at)?.from ?? at;
+    const to = words.find((word) => word.to >= end)?.to ?? end;
+    if (!LETTER_OR_DIGIT.test(text.slice(from, at)) && !LETTER_OR_DIGIT.test(text.slice(end, to))) return true;
+  }
+  return false;
+}
+
+/** Below this a name in the statement may as well be a word of it. */
+const MIN_NAME_CHARS = 3;
+
+/** `about`: the entities and the free relations, without doubles and without those the statement names beyond doubt. */
+function aboutOf(row: VersionRow, refs: readonly string[], names: EntityNames): (string | undefined)[] {
+  const said = (name: string): boolean => charCount(name) >= MIN_NAME_CHARS && standsIn(row.statement, name);
+  const ofEntity = (ref: string): (string | undefined)[] => {
+    const entity = names.of(ref);
+    return entity?.shared === false && said(entity.name) ? [] : [entity?.label];
+  };
+  const ofName = (name: string): (string | undefined)[] => {
+    if (!admissible([name])) return [undefined];
+    return names.bearing(name) <= 1 && said(name) ? [] : [name];
+  };
+  const relations = z.array(Relation).parse(JSON.parse(row.relations)).flatMap(({ name, ref }) => {
+    if (ref === null || parseEntityRef(ref) === null) return ofName(name);
+    // A reader gets the relation's own name beside the ref, so one that is not the entity's is shown as well.
+    const same = uniqueKey(names.of(ref)?.name ?? "") === uniqueKey(name);
+    return same ? ofEntity(ref) : [...ofEntity(ref), ...ofName(name)];
+  });
+  return [...new Set([...refs.flatMap(ofEntity), ...relations])];
+}
+
+const DISPLAY_NAME = /^\s*"?([^"<]*?)"?\s*<[^<>]*>\s*$/u;
+
+/** The sender as written, its display name and its address. */
+function sentBy(sender: string | null, speaker: string): boolean {
+  if (sender === null) return false;
+  const known = [sender, DISPLAY_NAME.exec(sender)?.[1], fromAddress(sender)];
+  return known.some((name) => typeof name === "string" && name.trim().toLowerCase() === speaker.trim().toLowerCase());
+}
+
+const SPEAKER_CHARS = 200;
+
+export type ConfirmsReader = (ruleId: string, version: number) => Confirms | null;
+
+/**
+ * Reads what a yes to one version confirms; `null` where a front end cannot show all of it. One reader serves a list: it
+ * holds the scope's entity names and the segments of each source it met. Fail closed: what `Confirms` does not admit (a
+ * name nobody may see, a sixth one, one that is too long) is not shown shortened, it goes to the page.
+ */
+export function confirmsReader(db: Db, zone: string): ConfirmsReader {
+  const names = entityNames(db);
+  const label: LabelOf = (ref) => names.of(ref)?.label;
+  const segments = segmentReader(db);
+
+  /** The speaker to show; undefined where the source names another one at the quote. */
+  const speakerOf = (row: VersionRow): string | null | undefined => {
+    if (row.speaker === null) return null;
+    const stored = segments(row.source_id);
+    if (stored.length > 0) {
+      const window = row.source_kind === "jamie" ? (jamieWindows(stored)(row.timestamp_s ?? 0)?.core ?? []) : stored;
+      if (labelAtQuote(window, row.quote)?.label?.slice(0, SPEAKER_CHARS) !== row.speaker) return undefined;
+    }
+    return sentBy(row.sender, row.speaker) ? null : row.speaker;
+  };
+
+  return (ruleId, version) => {
+    const row = db
+      .prepare(
+        `SELECT v.kind, v.statement, v.source_id, v.quote, v.timestamp_s, v.source_link, v.said_at, v.speaker, v.relations, v.valid_from,
+                v.valid_until, v.expires_on, v.details, s.kind AS source_kind, s.sender, s.feeder
+           FROM rule_version v JOIN current_source s ON s.id = v.source_id WHERE v.rule_id = ? AND v.version = ?`,
+      )
+      .get(ruleId, version) as VersionRow | undefined;
+    if (row?.valid_until !== null) return null;
+    // The caller of a mediated source stated its sender, date and speakers; nothing here could tell them from fetched ones.
+    if (isMediated({ kind: row.source_kind, feeder: row.feeder }) || !isLinkOfSource(db, row)) return null;
+    const kind = TELL[row.kind]?.(row.details === null ? null : JSON.parse(row.details), label, zone) ?? null;
+    if (kind === null) return null;
+    const usual = row.valid_from === dayInZone(new Date(row.said_at), zone) || row.valid_from === kind.day;
+    const confirms = Confirms.safeParse({
+      ...kind.own,
+      kind: row.kind,
+      about: aboutOf(row, kind.about ?? [], names),
+      speaker: speakerOf(row),
+      valid_from: usual ? null : row.valid_from,
+      expires_on: row.expires_on,
+    });
+    return confirms.success ? confirms.data : null;
+  };
+}
+
+/** A link a reader gets beside the statement must lead where the source led in one of its versions. */
+function isLinkOfSource(db: Db, row: Pick<VersionRow, "source_id" | "source_link">): boolean {
+  if (row.source_link === null) return true;
+  return (
+    db
+      .prepare("SELECT 1 FROM source WHERE id = @id AND link = @link UNION ALL SELECT 1 FROM source_version WHERE source_id = @id AND link = @link LIMIT 1")
+      .get({ id: row.source_id, link: row.source_link }) !== undefined
+  );
+}
+
+function segmentReader(db: Db): (sourceId: string) => readonly SpokenSegment[] {
+  const known = new Map<string, readonly SpokenSegment[]>();
+  return (sourceId) => {
+    const read = known.get(sourceId) ?? (db.prepare("SELECT n, start_s, speaker, text FROM current_source_segment WHERE source_id = ? ORDER BY n").all(sourceId) as SpokenSegment[]);
+    known.set(sourceId, read);
+    return read;
+  };
+}

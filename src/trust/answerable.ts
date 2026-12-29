@@ -1,6 +1,7 @@
 import type { MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
 import { keyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
+import { confirmsReader, type Confirms, type ConfirmsReader } from "./confirms.js";
 import { conflictsOf, heldFromDefaultView, storedExceptions } from "./level.js";
 
 /**
@@ -29,22 +30,38 @@ const ANSWERED: ReadonlySet<string> = new Set(Object.entries(ANSWERED_THERE).fla
 export interface Answerability {
   /** The default view holds the statement (`heldFromDefaultView`), so none of its text goes to the front end. */
   held: boolean;
+  /** What a yes confirms besides the statement; `null` while it is held, or where a front end cannot show all of it. */
+  confirms: Confirms | null;
+  /** The judge did not find the statement borne out by its quote (`quote-support`), so the person compares the two. */
+  quoteDoubted: boolean;
   /** A yes or no from the front end may decide it; `false`: only the approval page. */
   answerable: boolean;
+}
+
+/** What the rule reads beside one statement. A list asks through one, so nothing of the scope is read once per head. */
+export interface AnswerReading {
+  keyed: KeyedReader;
+  confirms: ConfirmsReader;
+}
+
+export function answerReading(db: Db, zone: string, keyed: KeyedReader = keyedReader(db)): AnswerReading {
+  return { keyed, confirms: confirmsReader(db, zone) };
 }
 
 /**
  * The one rule for reading and answering asks from a front end, for a statement a decision can still change
  * (`undecidableOf`). Only the approval page decides what the default view holds, which includes every statement without a
- * classification, one with an exception it needs its context for, one with an open conflict, and one that replaces
- * another: a yes would end that second statement unseen. A list passes one `keyed` reader for all its heads.
+ * classification, what a front end cannot show in full ({@link Confirms}), one with an exception it needs its context for,
+ * one with an open conflict, and one that replaces another: a yes would end that second statement unseen.
  */
-export function answerabilityOf(db: Db, ruleId: string, version: number, keyed: KeyedReader = keyedReader(db)): Answerability {
-  if (heldFromDefaultView(db, ruleId, version)) return { held: true, answerable: false };
-  const exceptions = storedExceptions(db, ruleId, version);
-  if (exceptions?.every((exception) => ANSWERED.has(exception)) !== true) return { held: false, answerable: false };
+export function answerabilityOf(db: Db, ruleId: string, version: number, reading: AnswerReading): Answerability {
+  if (heldFromDefaultView(db, ruleId, version)) return { held: true, confirms: null, quoteDoubted: false, answerable: false };
+  const exceptions = storedExceptions(db, ruleId, version) ?? [];
+  const confirms = reading.confirms(ruleId, version);
+  const shown = { held: false, confirms, quoteDoubted: exceptions.includes("quote-support" satisfies MandatoryException) };
+  if (confirms === null || !exceptions.every((exception) => ANSWERED.has(exception))) return { ...shown, answerable: false };
   const supersedes = db.prepare("SELECT supersedes FROM rule_version WHERE rule_id = ? AND version = ?").pluck().get(ruleId, version) as string | null;
-  if (supersedes !== null) return { held: false, answerable: false };
-  const conflicts = conflictsOf(db, ruleId, "all", keyed);
-  return { held: false, answerable: conflicts.refs.length === 0 && !conflicts.more };
+  if (supersedes !== null) return { ...shown, answerable: false };
+  const conflicts = conflictsOf(db, ruleId, "all", reading.keyed);
+  return { ...shown, answerable: conflicts.refs.length === 0 && !conflicts.more };
 }

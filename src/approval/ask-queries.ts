@@ -6,7 +6,7 @@ import { dismissedByPerson, operatorSelf } from "../trust/grounds.js";
 import { supportedAt } from "../trust/supported.js";
 import { scopeKeyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
 import type { AskerKind, AskOutcome } from "../trust/asks.js";
-import { answerabilityOf, type Answerability } from "../trust/answerable.js";
+import { answerabilityOf, answerReading, type Answerability } from "../trust/answerable.js";
 import { basisOf, conflictsOf, exceptionsOf as shownExceptionsOf, storedExceptions, trustOf, type HeadStatus } from "../trust/level.js";
 import type { Trust } from "../trust/schemas.js";
 import { DECIDABLE_ASK, undecidableOf, type Undecidable } from "../trust/undecidable.js";
@@ -212,7 +212,7 @@ interface RecentRow {
  * The newest open asks a person can still decide, at most `limit`, and whether there are more. Not {@link openAsks}: that
  * one asks the trust grounds, the pairs and the uses of every open ask for the page, which none of these fields needs.
  */
-export function recentAsks(db: Db, limit: number): { asks: RecentAsk[]; more: boolean } {
+export function recentAsks(db: Db, limit: number, zone: string): { asks: RecentAsk[]; more: boolean } {
   const rows = db
     .prepare(
       `SELECT a.id, a.rule_id, a.reason, a.asked_at, c.version, c.statement, c.quote, c.said_at, s.kind, s.title, s.sender, s.link
@@ -221,7 +221,7 @@ export function recentAsks(db: Db, limit: number): { asks: RecentAsk[]; more: bo
     )
     .all(limit + 1) as RecentRow[];
   if (rows.length === 0) return { asks: [], more: false };
-  const keyed = scopeKeyedReader(db);
+  const reading = answerReading(db, zone, scopeKeyedReader(db));
   const asks = rows.slice(0, limit).map((row): RecentAsk => ({
     id: row.id,
     ruleId: row.rule_id,
@@ -232,7 +232,7 @@ export function recentAsks(db: Db, limit: number): { asks: RecentAsk[]; more: bo
     quote: row.quote,
     saidAt: row.said_at,
     source: { kind: row.kind, title: row.title, sender: row.sender, link: row.link },
-    ...answerabilityOf(db, row.rule_id, row.version, keyed),
+    ...answerabilityOf(db, row.rule_id, row.version, reading),
   }));
   return { asks, more: rows.length > limit };
 }

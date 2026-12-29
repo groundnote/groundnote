@@ -28,6 +28,8 @@ export interface DelegateGate {
    * once its body fits, whatever the request answers.
    */
   identify(opened: OpenedProof, body: Uint8Array): DelegateCaller;
+  /** Whether {@link open} would take the proof, without a log line. */
+  wouldOpen(request: SignedRequest): boolean;
 }
 
 type Refusal = ProofRefusal | "delegate-off" | "subject-malformed" | "no-person-grant" | "grant-expired" | "agent-application";
@@ -53,6 +55,7 @@ export function delegateGate(deps: DelegateDeps): DelegateGate {
       const proof = verifier.open(request);
       return proof.ok ? proof.opened : refuse(proof.reason);
     },
+    wouldOpen: (request) => verifier?.open(request).ok === true,
     identify(opened, body) {
       if (verifier === undefined) return refuse("delegate-off");
       const proof = verifier.use(opened, body);

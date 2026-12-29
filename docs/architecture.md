@@ -709,8 +709,8 @@ signs one proof per request (header `x-groundnote-proof`, `v2.<payload>.<signatu
 payload names receiver, method, path with query, hash of the body, the person's e-mail, at most 60 s and an id used
 once; [configuration.md](configuration.md)). On these paths only the proof counts, never a cookie, an Access JWT or a
 bearer; without the block both answer `401`. The type `DelegateCaller` is no `Caller`, so no other route can take one.
-`search_log` stores its rows as `approval`, a person's decision (its CHECK names three channels; the operation tells
-them apart); the process log says `delegate`.
+`search_log` stores its rows as `approval`, a person's decision (its CHECK names five channels, `mcp`, `api`, `approval`,
+`proactive` and `task`, and no `delegate`; the operation tells them apart); the process log says `delegate`.
 
 `redact` is a separate right, for persons only: not everyone who decides may erase, and a service grant
 with it is refused ([redaction.md](redaction.md) 5.1).
@@ -11434,9 +11434,11 @@ this person (5.1, `delegate`); everything else is checked here. Routes `src/http
 ```ts
 const AskItem = z.object({ id: z.number().int().min(1), scope: ScopeName,
   ref: RuleRef,                                  // the current version: exactly what an answer decides
-  asked_at: Instant, reason: z.string(),         // foreign text, as stored: the front end escapes and frames it
+  asked_at: Instant, reason: z.string(),         // foreign text, as stored: the front end escapes and frames it; empty while the text is held
   statement: z.string(), quote: z.string(), said_at: Instant,
   source: z.object({ kind: z.string(), title: z.string().nullable(), sender: z.string().nullable(), link: z.string().nullable() }).strict(),
+  confirms: Confirms.nullable(),                 // what a yes confirms besides the statement, all of it to be shown; null: held, or not to be shown in full, then decidable is false
+  quote_doubted: z.boolean(),                    // exception quote-support: the person compares statement and quote
   decidable: z.boolean(),                        // false: only the page at approval_url decides
   approval_url: z.string() }).strict();
 const AsksOut = z.object({ items: z.array(AskItem).max(20), more: z.boolean() }).strict();
@@ -11446,12 +11448,46 @@ const AnswerOut = z.object({ ref: RuleRef /* the version answered, as sent */, o
 
 **Reading** (`recentAsks`, `src/approval/ask-queries.ts`): newest first; asks on a statement nobody can decide any more
 are left out before `limit` and `more` count. What the default view holds (17.2: `injection`, `secret`, never classified,
-…) is listed without text: `statement` and `quote` empty, `title`, `sender` and `link` null, `decidable` false. One
-`search_log` row (operation `list_asks`).
+…) is listed without text: `reason`, `statement` and `quote` empty (the asker read the statement and may repeat it),
+`title`, `sender`, `link` and `confirms` null, `quote_doubted` and `decidable` false. One `search_log` row (operation
+`list_asks`).
+
+**What a yes confirms** is the whole version, not its sentence: a promise with a harmless statement and a wrong `due` would
+become a confirmed deadline. `confirms` (`Confirms`, `src/trust/confirms.ts`) therefore names what the statement does not,
+and a front end shows all of it and works out nothing.
+
+```ts
+const Label = z.string().min(1).max(200);        // today's name of an entity or its path "Top › … › Name", never an id, never cut
+const HEAD = { about: z.array(Label).max(5), speaker: Label.nullable(), valid_from: Day.nullable(), expires_on: Day.nullable() };
+const Confirms = z.discriminatedUnion("kind", [
+  z.object({ ...HEAD, kind: z.enum(["rule", "note", "fact", "trait"]) }).strict(),
+  z.object({ ...HEAD, kind: z.literal("commitment"), debtor: Label, creditor: Label.nullable(), due: z.union([Day, z.literal("none")]), due_basis: z.enum(["stated", "derived"]) }).strict(),
+  z.object({ ...HEAD, kind: z.literal("question"), asked_by: Label.nullable(), asked_of: Label.nullable() }).strict(),
+  z.object({ ...HEAD, kind: z.literal("event"), occurred: z.string(), precision: z.enum(["instant", "day", "month"]), participants: z.array(Label).max(5) }).strict(),
+]);
+```
+
+| Field | Left out when it is unremarkable |
+|---|---|
+| kind and the fields of a commitment, question or event | never |
+| `about`: `fact.subject`, `trait.person`, `relations` | a name of three characters or more that stands in the statement as a whole word (`uniqueKey`) and that at most one entity of the scope bears; an alias does not count, since an agent sets it. A relation called otherwise than its entity gives both names |
+| `speaker` | none, or the source's sender (whole line, display name or address) |
+| `valid_from` | the day of `said_at` in the zone of the instance, or the day of the event |
+| `expires_on` | none |
+
+Entities (`src/trust/entity-names.ts`) appear under today's name, with their path while another entity bears the same
+one; a merged one counts as what it went into, an archived one as before. `confirms` is null, so only the page decides,
+where a front end cannot show all: a `resolution`; `key` or `value` set; a mediated source (`isMediated`); a `source_link`
+that no version of the source had; a `speaker` other than the one the source names at the quote, if it has segments;
+`valid_until` set; a commitment or question no longer open; more than five names in a list or one over 200 characters; an
+entity that is missing or erased, or whose name or path holds a credential, an instruction, a look-alike word, no letter
+or digit, or the path's own `›`. Not shown on purpose: `keywords`, `reading`, `timestamp_s`, the kind and the outside id
+of a relation, `self_stated`, and links that waited for the statement, which pass their own check. Every kind has an
+entry in `TELL`; a new kind, or a new field of one, does not compile without a decision.
 
 **Decidable here** is one rule for reading and answering (`answerabilityOf`, `src/trust/answerable.ts`), in code and not in
 the configuration (invariant 12): the front end shows all that counts. Only the page decides what the default view holds,
-a statement with one of the exceptions `contradiction`, `unchecked-quote`, `access`, `large-subtree` or one the code does
+what `confirms` cannot show, a statement with one of the exceptions `contradiction`, `unchecked-quote`, `access`, `large-subtree` or one the code does
 not know, one with an open conflict (17.2) and one that replaces another (a yes would end that one unseen). Unlike
 `rule_attest` (check 6), `payment`, `external-sensitive`, `uncertain`, `volume`, `quality-gate`, `quote-support` and
 `one-off` may be answered: they ask for a person, and a person answers.
@@ -11466,7 +11502,9 @@ not know, one with an open conflict (17.2) and one that replaces another (a yes 
 or of another statement than `ref` → `404 not-found`; it is closed → `409 ask-closed` with `outcome`, before any check of
 the statement, so of two answers the second always hears this; rule or source erased → `409 redacted`; superseded → `409
 superseded`; another version → `409 version-outdated` with `current`; a person had confirmed it → `409 already-decided`;
-not decidable here → `409 approval-page-only` with `approval_url`. Then `decide()`, whose own refusals pass unchanged
+not decidable here → `409 approval-page-only` with `approval_url`. The name of an entity is not part
+of the version: renamed since the reading, the answer counts; erased, or with a name that may not be shown, it is `409
+approval-page-only`. Then `decide()`, whose own refusals pass unchanged
 (`already-decided`, `source-version-replaced`, `corroborated`, `proposed-again`). `decided_by` is the person's grant,
 `decided_by_identity` the e-mail of the proof, reason `answer:ask-<id>:yes` or `answer:ask-<id>:no`: with it the ledger
 tells an answer from a form. No other input may start a reason `answer:` (form, API, bulk, retract). `decide()` closes the
@@ -11475,8 +11513,10 @@ basis, and a revoked one keeps that of its adoption.
 
 **Limits.** Reading spends the grant's `requests_per_minute`, answering its `decisions_per_minute`, the same buckets as the
 person's own channels. Refused requests (`401`) count per client address in a bucket of the size of
-`requests_per_minute`; an empty one answers `429` before the proof is looked at, so garbage buys a bounded number of
-signature checks and log lines. A body is read (256 KiB) only for a proof whose signature holds.
+`requests_per_minute`. Once it is empty, only a proof that holds still passes, so garbage sent through a proxy the front
+end shares does not lock it out; the rest gets `429` without a log line. These late checks have one budget for all such
+addresses together (`LATE_CHECKS_PER_SECOND`, 50, about 0.2 ms each); with it spent they all get `429`. An address that
+kept to its own budget never draws on it. A body is read (256 KiB) only for a proof whose signature holds.
 
 ### 17.7 Use count and weekly list
 

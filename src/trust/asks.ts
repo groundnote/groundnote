@@ -42,7 +42,7 @@ export type AskRefusal =
   | { code: "version-outdated"; current: string }
   | { code: "already-confirmed"; current: string }
   | { code: "ask-cooling"; retry_after_days: number }
-  /** `retry_after_s` to the next zone midnight for `day`; `null` for `open` and `scope`, which only a person's decision frees. */
+  /** `retry_after_s` to the next zone midnight for `day`; `null` for `open` and `scope`: no time frees a place there, only what ends the ask or its statement. */
   | { code: "ask-limit"; limit: "open" | "day" | "scope"; retry_after_s: number | null };
 
 export type AskResult = { ok: true; ask: Ask; existing: boolean } | { ok: false; refusal: AskRefusal };

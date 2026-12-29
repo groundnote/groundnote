@@ -6,6 +6,7 @@ import { parseRuleRef, ruleRef } from "../../domain/ids.js";
 import { approvalUrl } from "../../domain/proposals.js";
 import { searchSettings } from "../../domain/rules.js";
 import { Instant, RuleRef, ScopeName } from "../../domain/schemas.js";
+import { Confirms } from "../../trust/confirms.js";
 import { AskId } from "../../trust/schemas.js";
 import type { App, RouteDeps } from "../app.js";
 import { ASKS_PATH, delegateOf } from "../delegate-auth.js";
@@ -25,13 +26,17 @@ export const AskItem = z
     /** The current version: exactly what an answer decides. */
     ref: RuleRef,
     asked_at: Instant,
-    /** Foreign text, as the asker wrote it. */
+    /** Foreign text, as the asker wrote it; empty while the default view holds the statement, which it may repeat. */
     reason: z.string(),
-    /** Empty, like `quote`, and `source` without title, sender and link, while the default view holds the statement. */
+    /** Empty, like `quote`, and `source` without title, sender and link, while the default view holds it. */
     statement: z.string(),
     quote: z.string(),
     said_at: Instant,
     source: z.object({ kind: z.string(), title: z.string().nullable(), sender: z.string().nullable(), link: z.string().nullable() }).strict(),
+    /** What a yes confirms besides the statement, all of it to be shown; `null`, with `decidable` false: held, or not to be shown in full. */
+    confirms: Confirms.nullable(),
+    /** The judge did not find the statement borne out by the quote: the person compares the two. */
+    quote_doubted: z.boolean(),
     /** `false`: only the page at `approval_url` decides it. */
     decidable: z.boolean(),
     approval_url: z.string(),
@@ -60,15 +65,18 @@ export const AnswerOut = z.object({ ref: RuleRef, outcome: z.enum(["confirmed", 
 export type AnswerOut = z.infer<typeof AnswerOut>;
 
 function itemOf(scope: string, ask: RecentAsk, publicUrl: string): AskItem {
-  const shown = ask.held ? { statement: "", quote: "", source: { kind: ask.source.kind, title: null, sender: null, link: null } } : { statement: ask.statement, quote: ask.quote, source: ask.source };
+  const shown = ask.held
+    ? { reason: "", statement: "", quote: "", source: { kind: ask.source.kind, title: null, sender: null, link: null } }
+    : { reason: ask.reason, statement: ask.statement, quote: ask.quote, source: ask.source };
   return {
     id: ask.id,
     scope,
     ref: ruleRef(ask.ruleId, ask.version),
     asked_at: ask.askedAt,
-    reason: ask.reason,
     ...shown,
     said_at: ask.saidAt,
+    confirms: ask.confirms,
+    quote_doubted: ask.quoteDoubted,
     decidable: ask.answerable,
     approval_url: approvalUrl(publicUrl, ask.ruleId),
   };
@@ -87,7 +95,7 @@ export function registerAsks(app: App, deps: RouteDeps): void {
     const access = checkAccess(caller, { operation: "list_asks", scopes: [scope], crossScope: false }, deps);
     const db = access.dbs.get(scope);
     if (db === undefined) throw new Error("checked scope has no handle");
-    const { asks, more } = recentAsks(db, limit);
+    const { asks, more } = recentAsks(db, limit, deps.config.zone);
     const items = asks.map((ask) => itemOf(scope, ask, deps.config.public_url));
     logAccess([db], { caller, operation: "list_asks", outcome: 200, crossScope: false, refs: items.map((item) => item.ref), at: deps.now() });
     return c.json({ items, more } satisfies AsksOut, 200);

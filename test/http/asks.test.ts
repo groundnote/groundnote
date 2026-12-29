@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Db } from "../../src/db/connection.js";
 import { ErrorBody } from "../../src/domain/schemas.js";
+import { LATE_CHECKS_PER_SECOND } from "../../src/http/delegate-auth.js";
 import { AnswerOut, AsksOut } from "../../src/http/routes/asks.js";
 import { basisOf } from "../../src/trust/level.js";
 import { insert, NOW } from "../support/db.js";
@@ -52,6 +53,8 @@ describe("GET /v1/asks", () => {
           quote: "bei den schwarzen Haken müssen wir immer erst die Lieferzeit abfragen",
           said_at: "2026-03-12T09:02:00Z",
           source: { kind: "jamie", title: "Weekly", sender: "bo@example.org", link: "https://example.org/m1" },
+          confirms: { kind: "rule", about: ["Haken RAL 9005"], speaker: null, valid_from: null, expires_on: null },
+          quote_doubted: false,
           decidable: true,
           approval_url: `${PUBLIC_URL}/approval/rules/${idOf(1)}`,
         },
@@ -190,7 +193,7 @@ const PAGE_ONLY: [string, { held: boolean; setup: Setup }][] = [
 ];
 
 describe("the one rule for reading and answering: only the approval page decides", () => {
-  it.each(PAGE_ONLY)("%s", async (_, { held, setup }) => {
+  it.each(PAGE_ONLY)("G8: %s", async (_, { held, setup }) => {
     const t = await asksApp();
     setup(t.db);
     const id = ask(t.db, 1);
@@ -198,7 +201,7 @@ describe("the one rule for reading and answering: only the approval page decides
     const listed = await t.list();
     const [item] = itemsOf(listed);
     expect(item).toMatchObject({ ref: refOf(1), decidable: false, approval_url: `${PUBLIC_URL}/approval/rules/${idOf(1)}` });
-    if (held) expect(item).toMatchObject({ statement: "", quote: "", source: { kind: "jamie", title: null, sender: null, link: null } });
+    if (held) expect(item).toMatchObject({ reason: "", statement: "", quote: "", confirms: null, quote_doubted: false, source: { kind: "jamie", title: null, sender: null, link: null } });
     else expect(item?.statement).toBe("Statement number 1.");
 
     const answers = [await t.answer(id, refOf(1), "yes"), await t.answer(id, refOf(1), "no")];
@@ -208,15 +211,15 @@ describe("the one rule for reading and answering: only the approval page decides
     expect(head(t.db, 1)).toMatchObject({ version: 1, status: "proposed" });
     if (held) {
       const seen = [listed.text, ...answers.map((answer) => answer.text), ...t.f.logs, JSON.stringify(t.db.prepare("SELECT * FROM search_log").all())].join("\n");
-      for (const text of ["Statement number 1", "schwarzen Haken", "Weekly", "bo@example.org", "example.org/m1"]) expect(seen).not.toContain(text);
+      for (const text of [REASON, "Haken RAL 9005", "Statement number 1", "schwarzen Haken", "Weekly", "bo@example.org", "example.org/m1"]) expect(seen).not.toContain(text);
     }
   });
 
-  it.each(["payment", "external-sensitive", "uncertain", "volume", "quality-gate", "quote-support", "one-off"])("%s alone is decided in the front end", async (exception) => {
+  it.each(["payment", "external-sensitive", "uncertain", "volume", "quality-gate", "quote-support", "one-off"])("G8: %s alone is decided in the front end, and only quote-support is told", async (exception) => {
     const t = await asksApp();
     propose(t.db, 1, { exceptions: [exception] });
     const id = ask(t.db, 1);
-    expect(itemsOf(await t.list())).toMatchObject([{ decidable: true, statement: "Statement number 1." }]);
+    expect(itemsOf(await t.list())).toMatchObject([{ decidable: true, statement: "Statement number 1.", quote_doubted: exception === "quote-support" }]);
     expect((await t.answer(id, refOf(1), "yes")).status).toBe(200);
   });
 });
@@ -493,14 +496,27 @@ describe("429 rate-limited", () => {
     expect((await t.list()).status).toBe(429);
   });
 
-  it("refused proofs run dry per address, before the next one is looked at", async () => {
+  it("refused proofs run dry per address: then garbage gets no log line, and a valid proof still passes", async () => {
     const t = await asksApp({ limits: { requests_per_minute: 3 } });
     for (let i = 0; i < 3; i++) expect((await t.send("GET", "/v1/asks?scope=acme", "", { proof: "garbage" })).status).toBe(401);
     const logged = t.f.logs.length;
     for (let i = 0; i < 5; i++) expectError(await t.send("GET", "/v1/asks?scope=acme", "", { proof: "garbage" }), 429, "rate-limited");
-    expect(t.f.logs).toHaveLength(logged);
-    t.at(new Date(LATER.getTime() + 20_000));
     expect((await t.list()).status).toBe(200);
+    const expired = t.proof({ path: "/v1/asks?scope=acme", at: new Date(LATER.getTime() - 600_000) });
+    for (const proof of [expired, null]) expect((await t.send("GET", "/v1/asks?scope=acme", "", { proof })).status).toBe(429);
+    expect(t.f.logs).toHaveLength(logged);
+  });
+
+  it("the checks for spent addresses are bounded together, and never cost another address anything", async () => {
+    const t = await asksApp({ limits: { requests_per_minute: 1, trusted_proxy: true } });
+    const from = async (address: string, proof?: string): Promise<number> =>
+      (await t.send("GET", "/v1/asks?scope=acme", "", { ...(proof === undefined ? {} : { proof }), headers: { "x-forwarded-for": address } })).status;
+    expect(await from("192.0.2.1", "garbage")).toBe(401);
+    for (let i = 0; i < LATE_CHECKS_PER_SECOND; i++) expect(await from("192.0.2.1", "garbage")).toBe(429);
+    expect(await from("192.0.2.1")).toBe(429);
+    expect(await from("192.0.2.2")).toBe(200);
+    t.at(new Date(LATER.getTime() + 1000));
+    expect(await from("192.0.2.1", "garbage")).toBe(429);
   });
 
   it("behind a trusted proxy one address does not spend another's", async () => {

@@ -49,7 +49,7 @@ export const DelegateConfig = z
       .max(2)
       .refine((keys) => new Set(keys.map((key) => `${key.x}.${key.y}`)).size === keys.length, { error: "must not repeat a key" })
       .meta({ description: "Public keys (JWK, EC P-256) a proof may be signed with; a second one only while you replace the first. A private key refuses the start." }),
-    scopes: z.array(ScopeName).min(1).meta({
+    scopes: z.array(ScopeName).min(1).refine((scopes) => new Set(scopes).size === scopes.length, { error: "must not repeat a scope" }).meta({
       description: "Scopes the front end may reach; a person reaches one only if their own grant names it too. Each must be one of `scopes`.",
     }),
   })

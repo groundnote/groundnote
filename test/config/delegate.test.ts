@@ -79,6 +79,7 @@ describe("access.delegate", () => {
   it("refuses a scope the instance does not have, as `sealed.scopes` does, and an empty list", () => {
     expect(refusal({ scopes: ["acme", "nowhere"] })).toContain("access.delegate.scopes.1: names no scope of `scopes`");
     expect(refusal({ scopes: [] })).toContain("access.delegate.scopes");
+    expect(refusal({ scopes: ["acme", "acme"] })).toContain("access.delegate.scopes: must not repeat a scope");
   });
 
   it("refuses an empty audience and an unknown key", () => {

@@ -9,6 +9,7 @@ import { DECIDE_STRUCTURE } from "../memory/identity/support.js";
 import { validConfig } from "../support/config.js";
 import { insert, jamieSource, NOW, ruleRow, version } from "../support/db.js";
 import { DELEGATE_AUD, frontEndKey, proofPayload, signPayload, type ProofInput } from "../support/delegate.js";
+import type { Row } from "../support/redaction.js";
 import { accessApp, type AppFixture } from "./fixture.js";
 
 export const ANNA = "anna@example.org";
@@ -58,12 +59,14 @@ export interface StatementOptions {
   auto?: boolean;
   supersedes?: string;
   validFrom?: string;
+  /** Columns of its version, over everything else. */
+  fields?: Row;
 }
 
 /** Proposal `seq` with its classification. */
 export function propose(db: Db, seq: number, options: StatementOptions = {}): void {
   insert(db, "rule", ruleRow(seq));
-  insert(db, "rule_version", version({ rule_id: idOf(seq), statement: `Statement number ${String(seq)}.`, supersedes: options.supersedes ?? null, valid_from: options.validFrom ?? "2026-03-12" }));
+  insert(db, "rule_version", version({ rule_id: idOf(seq), statement: `Statement number ${String(seq)}.`, supersedes: options.supersedes ?? null, valid_from: options.validFrom ?? "2026-03-12", ...options.fields }));
   if (options.exceptions !== null) classify(db, seq, options.exceptions ?? [], options.auto === true);
 }
 

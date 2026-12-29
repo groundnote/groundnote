@@ -177,7 +177,7 @@ without it no proof is accepted.
 - `keys`: one or two **public** keys (JWK, EC P-256; `alg`, `use` and `kid` may stay in). The front end keeps the private
   key. A key with the private part `d`, on another curve or off the curve refuses the start; the message names no key
   value. To replace a key, add the new one as the second, switch the front end, then remove the old one.
-- `scopes`: the scopes the front end may reach, each one of the top-level `scopes`; any other name refuses the start.
+- `scopes`: the scopes the front end may reach, each one of the top-level `scopes` and named once; any other name refuses the start.
 
 For every request the front end signs one proof and sends it once in the header `x-groundnote-proof`:
 `v2.<payload>.<signature>`, both parts in base64url without padding, the signature ECDSA P-256 with SHA-256 (r and s, 64
@@ -205,8 +205,11 @@ or its private key can answer for every person with `decide` in these scopes.** 
 
 The front end reads `GET /v1/asks?scope=<scope>&limit=<1 to 20>` and answers with `POST /v1/asks/<id>/answer` and
 `{"scope", "ref", "answer": "yes" | "no"}` ([architecture.md](architecture.md) §17.6a with every refusal). Reason,
-statement, quote and source title are foreign text: escape them and show them as a quotation. Where `decidable` is
-`false`, link to `approval_url` instead of offering an answer.
+statement, quote, source title and the names in `confirms` are foreign text: escape them, make hidden characters visible
+and show them as a quotation. A yes confirms more than the sentence: **show everything `confirms` holds** (who owes what
+until when, who was there, from when, whom it is about, who said it) beside the statement, and mark the quote where
+`quote_doubted` is `true`. Do not shorten a name. Where `decidable` is `false`, link to `approval_url` instead of offering
+an answer.
 
 Roll out the image before a configuration with `delegate`: the `access` schema is strict, so an older image refuses the
 key and does not start.
