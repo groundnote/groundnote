@@ -157,8 +157,11 @@ const SPEAKER_CHARS = 200;
 
 export type ConfirmsReader = (ruleId: string, version: number) => Confirms | null;
 
-/** Whether the policy's payment check finds something in these texts; handed in, since this layer reads no policy. */
-export type PaymentCheck = (texts: readonly ScanText[]) => boolean;
+/**
+ * Whether the policy's payment check finds something in the unseen texts, beside the ones a person sees; handed in, since this
+ * layer reads no policy.
+ */
+export type PaymentCheck = (unseen: readonly ScanText[], seen: readonly string[]) => boolean;
 
 /** What the rule goes by besides the store. */
 export interface ConfirmsRules {
@@ -211,7 +214,7 @@ export function confirmsReader(db: Db, { zone, relationKinds, namesPayment }: Co
     const relations = z.array(Relation).parse(JSON.parse(row.relations));
     // A reader gets the kind, and no front end shows it.
     if (unknownRelationKind(relations, relationKinds) !== undefined) return null;
-    if (namesPayment(unseenTexts(row))) return null;
+    if (namesPayment(unseenTexts(row), [row.statement, row.quote])) return null;
     const kind = TELL[row.kind]?.(row.details === null ? null : JSON.parse(row.details), label, zone) ?? null;
     if (kind === null) return null;
     const usual = row.valid_from === dayInZone(new Date(row.said_at), zone) || row.valid_from === kind.day;

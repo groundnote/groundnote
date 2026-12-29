@@ -518,6 +518,27 @@ describe("G10 to G12: what stays answerable beside it", () => {
     expect(await confirmsOf(() => ({ reading: JSON.stringify({ context: { value: text, origin: "extractor" }, questions: null, applies_when: null }) }))).toBeNull();
   });
 
+  const reading = (context: string): string => JSON.stringify({ context: { value: context, origin: "extractor" }, questions: null, applies_when: { value: "Bei jeder Bestellung", origin: "extractor" } });
+  it.each<[string, Row]>([
+    ["two keywords", { keywords: JSON.stringify(["zahlung", "angebot", "nord.example"]) }],
+    ["a keyword and a reading field", { keywords: JSON.stringify(["zahlung"]), reading: reading("Es geht an kasse@nord.example") }],
+    ["a reading field and a keyword", { keywords: JSON.stringify(["532013000"]), reading: reading("Es geht um die Zahlung") }],
+    ["the statement and a keyword", { statement: "Die Zahlung geht wie besprochen raus.", keywords: JSON.stringify(["nord.example?an=nord"]) }],
+    ["the quote and a keyword", { quote: "die Zahlung geht dann wie besprochen raus", keywords: JSON.stringify(["532013000"]) }],
+  ])("S15: the word and the place it goes to stand in %s", async (_, fields) => {
+    const { t, id } = await asked(() => fields);
+    await expectPageOnly(t, id);
+  });
+
+  it.each<[string, Row]>([
+    ["statement", { statement: "Die Zahlung geht an kasse@nord.example." }],
+    ["quote", { quote: "die Zahlung bitte immer an kasse@nord.example" }],
+  ])("S15: a place seen whole in the %s keeps nobody from answering", async (_, fields) => {
+    const { t, id } = await asked(() => ({ ...fields, keywords: JSON.stringify(["zahlung", "kasse@nord.example"]) }));
+    expect(await item(t)).toMatchObject({ confirms: { kind: "rule" }, decidable: true });
+    expect((await t.answer(id, refOf(1), "yes")).status).toBe(200);
+  });
+
   it("S15: a word about money alone, a target without one, a day or a short number stay answerable", async () => {
     const free = [
       "rechnung", "konto", "überweisung", "Zahlung am 14.10.2026 um 14:30", "Rechnung vom 2026-10-14", "Rechnung Nr. 53201", "Zahlung und/oder Lieferung", "Zahlung 1.50/Stück",

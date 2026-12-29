@@ -11486,13 +11486,15 @@ has no segments, by the date and the segments of the version of the source it wa
 outside `graph.relation_kinds`: a reader gets it, nothing holds what the extraction files against that list, and an
 account fits into it; a relation whose `ref` is not the ref of an entity, also one misspelt, or names a version (`@<n>`)
 the entity does not have: a reader gets it, and it may be a customer or account number; `keywords` or `reading` with
-payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`, `pay-account`, `pay-amount`, or in one text a
-word about money, `pay-kw`, with a place it may go to: six digits or more, also grouped and without days and times, a
-mail address or a link; the word alone does not count); `valid_until` set; a commitment or question no longer open, or a
-commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an entity that is missing
-or erased; a name that cannot be shown for certain: another entity of the same name with the same path, an erased
-ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a letter, digits of
-another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a look-alike word.
+payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`, `pay-account`, `pay-amount` in one text; over all
+of these texts an account cut into pieces, or a place money may go to while any text of the version, also the statement
+or its quote, has a word about money, `pay-kw`: a number of six digits or more without days, times and periods, a mail
+address, a domain, a link, the address of a wallet; a place seen whole in the statement or its quote does not count, nor
+does the word alone; `src/decision/policy/unseen-payment.ts`); `valid_until` set; a commitment or question no longer
+open, or a commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an entity that
+is missing or erased; a name that cannot be shown for certain: another entity of the same name with the same path, an
+erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a letter,
+digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a look-alike word.
 
 **No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the source's
 segments, attachments and participants, and every field of a relation, of the reading fields and of the details of each

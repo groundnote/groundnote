@@ -270,13 +270,13 @@ export function textPatterns(text: string, thresholdEur: number): Set<ClassPatte
 }
 
 /** The keyword families of a skeleton; r17: also with the Latin letters without a base folded (`Bankverbındung`). */
-function keywordsIn(shaped: string): ClassPatternId[] {
+export function keywordsIn(shaped: string): ClassPatternId[] {
   const folded = foldLatin(shaped);
   return [...keywordPatterns(shaped), ...(folded === shaped ? [] : keywordPatterns(folded))];
 }
 
 /** The accounts and amounts of §5.3 in one skeleton. */
-function moneyPatterns(shaped: string, thresholdEur: number): ("pay-iban" | "pay-iban-shape" | "pay-amount" | "price-amount" | "pay-bic" | "pay-account")[] {
+export function moneyPatterns(shaped: string, thresholdEur: number): ("pay-iban" | "pay-iban-shape" | "pay-amount" | "price-amount" | "pay-bic" | "pay-account")[] {
   return [
     ...ibanPatterns(shaped),
     ...amountPatterns(shaped, thresholdEur),
@@ -441,35 +441,8 @@ const TEXT_DOUBTS: readonly DoubtId[] = [
   "scan-truncated", "non-ascii-digits", "mixed-script", "combining-mark", "foreign-letter", "amount-words", "digit-run",
 ];
 
-/*
- * Where money may go, beside a word about it. Not part of the ruleset: they classify nothing, they only keep a front end
- * from answering what it does not show. Each quantifier is bounded, so they stay linear.
- */
-const TARGET_DIGITS = 6;
-/** Digits with up to three characters between two of them that are neither letter nor digit, as in `PAY_ACCOUNT`. */
-const DIGIT_GROUP = /\d(?:[^\p{L}\p{N}\n]{0,3}\d)*/gu;
-/** `https://…`, `www.…`, or a domain with a path (`pay.example/north`). */
-const LINK_TARGET = /\p{L}[\p{L}\p{N}+.-]{1,20}:\/\/\S|(?<![\p{L}\p{N}])www\.\S|[\p{L}\p{N}]\.\p{L}[\p{L}\p{N}-]{1,23}(?::\d{1,5})?\/[^\s/]/iu;
-
-function namesTarget(shaped: string): boolean {
-  if (hasEmail(shaped) || LINK_TARGET.test(shaped)) return true;
-  // A day or a time is no number to pay to; the digits around it still are one.
-  const undated = shaped.replace(PD_PHONE_DATE, " ");
-  return matchesOf(DIGIT_GROUP, undated).some((m) => m[0].replace(/\D/gu, "").length >= TARGET_DIGITS);
-}
-
-/**
- * Whether these texts hold payment data (§5.3), read as the classification reads them: an account, an amount from the
- * threshold of the class on, or a word about money (`pay-kw`) in the same text as a place it may go to. The word alone
- * tells nobody where to pay or how much.
- */
-export function namesPayment(texts: readonly ScanText[], approval: ApprovalConfig | undefined): boolean {
-  const threshold = (approval ?? DEFAULTS).amount_threshold_eur;
-  return texts.some(({ text }) => {
-    const shaped = skeleton(boundCombining(text.slice(0, SCAN_MAX_CHARS)));
-    return moneyPatterns(shaped, threshold).some((id) => id !== "price-amount") || (namesTarget(shaped) && keywordsIn(shaped).includes("pay-kw"));
-  });
-}
+/** `amount_threshold_eur` of the instance, or the default. */
+export const amountThreshold = (approval: ApprovalConfig | undefined): number => (approval ?? DEFAULTS).amount_threshold_eur;
 
 const ordered = (found: ReadonlySet<ClassPatternId>): ClassPatternId[] => CLASS_PATTERNS.filter((p) => found.has(p));
 
