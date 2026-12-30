@@ -290,4 +290,12 @@ describe("relations of an unknown kind (D501)", () => {
     expect(kept.map((e) => [e.entry.kind, e.relationsDropped])).toEqual([["commitment", highest], ["rule", 0]]);
     expect(kept[0]?.entry).toEqual(copies[0]?.[0]?.entry);
   });
+
+  it("raises the number only: statement and window stay those of the first copy (R26)", () => {
+    const checked = checkWindow(frame, result([commitment({ relations: [relation("hersteller")] })]));
+    if (!checked.ok || checked.entries[0] === undefined) throw new Error("the fixture must pass");
+    const [first] = checked.entries;
+    const later = { ...first, window: first.window + 1, entry: { ...first.entry, statement: "Another wording of the later window." }, relationsDropped: 2 };
+    expect(dedupeAcrossWindows([{ ...first, relationsDropped: 0 }, later])).toEqual([{ ...first, relationsDropped: 2 }]);
+  });
 });
