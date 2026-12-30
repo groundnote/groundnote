@@ -55,10 +55,11 @@ const AttachmentsNotRead = z.array(z.number().int().min(1)).min(1).max(200);
 /**
  * The single result of a source version per profile; `done` and `skipped` say how many or why. A result from
  * before D436 may name the attachments it did not read in full (D414). `done` names how many
- * links of its proposals fell away (D416); absent when none did.
+ * links of its proposals fell away (D416), and how many of their relations for a kind outside `graph.relation_kinds`
+ * (D501); absent when none did. `POST /v1/extraction/jobs/:id/result` leaves the second out of its answer.
  */
 export const ExtractionOutcome = z.discriminatedUnion("state", [
-  z.object({ state: z.literal("done"), entries: z.number().int().min(1), attachments_not_read: AttachmentsNotRead.optional(), links_dropped: z.number().int().min(1).optional() }).strict(),
+  z.object({ state: z.literal("done"), entries: z.number().int().min(1), attachments_not_read: AttachmentsNotRead.optional(), links_dropped: z.number().int().min(1).optional(), relations_dropped: z.number().int().min(1).optional() }).strict(),
   z.object({ state: z.literal("empty"), attachments_not_read: AttachmentsNotRead.optional() }).strict(),
   z.object({ state: z.literal("skipped"), reason: SkipReason }).strict(),
   z.object({ state: z.literal("failed"), error: z.string().min(1).max(200) }).strict(),

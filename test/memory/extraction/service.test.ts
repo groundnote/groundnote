@@ -594,7 +594,7 @@ async function prepared(w: World, job: ClaimedJob) {
   const { readSourceVersion } = await import("../../../src/domain/source-read.js");
   const version = readSourceVersion(w.db, SOURCE, 1) ?? never();
   const entry = (await import("../../../src/contracts/kinds.js")).ExtractedEntry.parse(commitment({ details: { debtor: "entity/acme-e0001", creditor: null, due: "2026-03-13", due_basis: "derived" } }));
-  const out = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: job.job, profileHash: currentProfileHash(w.settings) ?? "" }, { entry, window: 1 }, new Map());
+  const out = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: job.job, profileHash: currentProfileHash(w.settings) ?? "" }, { entry, window: 1, relationsDropped: 0 }, new Map());
   return out.ok ? out.proposal : undefined;
 }
 

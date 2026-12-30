@@ -11,6 +11,7 @@ import {
 import { answerError, type Db } from "../../db/connection.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
+import { relationsDropped, withDroppedCount } from "../../domain/kinds/dropped-relations.js";
 import { quoteSupportLifted } from "../../domain/quote-rejudge.js";
 import {
   allSegments,
@@ -141,7 +142,7 @@ export interface Classification {
   /**
    * Text pattern ids as `<id>@P` / `<id>@S`, then as `<id>@N` those of the window around the quote that decide
    * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids, then
-   * `one-off:<anchor>@P` and `DUE_PATTERN`.
+   * `one-off:<anchor>@P` and `DUE_PATTERN`, last `relations-dropped:<n>`, which no text raises (`withDroppedRelations`).
    */
   patterns: string[];
   /** `<signal-id>@<field>` of the injection detector. */
@@ -265,15 +266,18 @@ export function textPatterns(text: string, thresholdEur: number): Set<ClassPatte
   const found = new Set<ClassPatternId>(moneyPatterns(shaped, thresholdEur));
   if (hasEmail(shaped)) found.add("pd-email");
   if (hasPhone(shaped)) found.add("pd-phone");
-  for (const id of keywordPatterns(shaped)) found.add(id);
-  // r17: the keyword scan reads the Latin letters without a base folded besides (`Bankverbındung`).
-  const folded = foldLatin(shaped);
-  if (folded !== shaped) for (const id of keywordPatterns(folded)) found.add(id);
+  for (const id of keywordsIn(shaped)) found.add(id);
   return found;
 }
 
+/** The keyword families of a skeleton; r17: also with the Latin letters without a base folded (`Bankverbındung`). */
+export function keywordsIn(shaped: string): ClassPatternId[] {
+  const folded = foldLatin(shaped);
+  return [...keywordPatterns(shaped), ...(folded === shaped ? [] : keywordPatterns(folded))];
+}
+
 /** The accounts and amounts of §5.3 in one skeleton. */
-function moneyPatterns(shaped: string, thresholdEur: number): ("pay-iban" | "pay-iban-shape" | "pay-amount" | "price-amount" | "pay-bic" | "pay-account")[] {
+export function moneyPatterns(shaped: string, thresholdEur: number): ("pay-iban" | "pay-iban-shape" | "pay-amount" | "price-amount" | "pay-bic" | "pay-account")[] {
   return [
     ...ibanPatterns(shaped),
     ...amountPatterns(shaped, thresholdEur),
@@ -438,14 +442,8 @@ const TEXT_DOUBTS: readonly DoubtId[] = [
   "scan-truncated", "non-ascii-digits", "mixed-script", "combining-mark", "foreign-letter", "amount-words", "digit-run",
 ];
 
-/**
- * Whether these texts hold payment data (§5.3): an account, or an amount from the threshold of the class on, read as the
- * classification reads them. Words about money (`pay-kw`) are none: they tell nobody where to pay or how much.
- */
-export function namesPayment(texts: readonly ScanText[], approval: ApprovalConfig | undefined): boolean {
-  const threshold = (approval ?? DEFAULTS).amount_threshold_eur;
-  return texts.some(({ text }) => moneyPatterns(skeleton(boundCombining(text.slice(0, SCAN_MAX_CHARS))), threshold).some((id) => id !== "price-amount"));
-}
+/** `amount_threshold_eur` of the instance, or the default. */
+export const amountThreshold = (approval: ApprovalConfig | undefined): number => (approval ?? DEFAULTS).amount_threshold_eur;
 
 const ordered = (found: ReadonlySet<ClassPatternId>): ClassPatternId[] => CLASS_PATTERNS.filter((p) => found.has(p));
 
@@ -882,13 +880,22 @@ export function classifyRead(db: Db, request: ProposalRequest, context: Classify
  */
 const KEPT_EXCEPTIONS: readonly MandatoryException[] = ["quality-gate", "quote-support"];
 
+/** `classification` of a statement that lost `dropped` relations (D502): `uncertain`, and their number among the patterns. */
+export function withDroppedRelations(classification: Classification, dropped: number): Classification {
+  if (dropped === 0) return classification;
+  const raised = new Set<MandatoryException>([...classification.exceptions, "uncertain"]);
+  return { ...classification, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)), patterns: withDroppedCount(classification.patterns, dropped) };
+}
+
 /**
  * `classification` with the kept exceptions of every earlier classification of the rule added, in the order of
  * `MANDATORY_EXCEPTIONS`. Every re-classification of an open proposal reads through it: the trust follow-up, the approval
  * rerun (D455) and step 3b of the source refresh. A newer answer of the rejudge lifts `quote-support` (D470); it carries
- * no trust ground, which reads only `quote_supported`.
+ * no trust ground, which reads only `quote_supported`. The relations the extraction left out are kept the same way (D502):
+ * the stored statement does not show that one is missing.
  */
-export function withKeptExceptions(db: Db, ruleId: string, classification: Classification): Classification {
+export function withKeptExceptions(db: Db, ruleId: string, found: Classification): Classification {
+  const classification = withDroppedRelations(found, relationsDropped(db, ruleId));
   const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(ruleId) as string[];
   const kept = new Set(stored.flatMap((row) => (JSON.parse(row) as string[]).filter((e): e is MandatoryException => (KEPT_EXCEPTIONS as readonly string[]).includes(e))));
   if (kept.has("quote-support") && quoteSupportLifted(db, ruleId)) kept.delete("quote-support");

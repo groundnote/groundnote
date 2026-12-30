@@ -17,7 +17,7 @@ import type { ProposalInput, ProposalRequest } from "../../domain/proposal-schem
 import { dayBoundsInZone, todayIn } from "../../domain/time.js";
 import type { Logger } from "../../log.js";
 import { adopt } from "./adopt.js";
-import { classify, type Classification } from "./classify.js";
+import { type Classification, classify, withDroppedRelations } from "./classify.js";
 import { proposalTexts } from "../../domain/kinds/proposal-texts.js";
 import { resolve, type GroundAnswer, type Resolution } from "./resolve.js";
 import { brakeOf, type BrakeReading } from "../../trust/sample.js";
@@ -43,6 +43,8 @@ export interface IntakeContext extends ProposeContext {
    * judge answered (docs/memory.md, "Quote support"). Secret scan and quote check still run here.
    */
   hold?: boolean;
+  /** Relations the extraction left out of the statement (D502): it goes to a person, so a caller sets no `hold` beside it. */
+  relationsDropped?: number;
   /** What an adoption releases (`ReleaseLinks`); the memory runtime brings it to every surface. */
   release: ReleaseLinks | undefined;
   /** `access.agent_emails` (D431): a decision by such an e-mail is no person's verdict on the sample brake (D458). */
@@ -310,7 +312,9 @@ function fileProposal(db: Db, request: ProposalRequest, context: IntakeContext, 
   const zone = context.search.zone;
 
   const replaces = [context.takesOverExpired, context.takesOverOutdated].filter((id) => id !== undefined);
-  const classification = classify(db, request, { ruleId, replaces, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
+  const found = classify(db, request, { ruleId, replaces, now, search: context.search, approval: context.approval, ...(context.gate === undefined ? {} : { gate: context.gate }) });
+  // Added to what was found, so a classification that failed keeps the number too.
+  const classification = withDroppedRelations(found, context.relationsDropped ?? 0);
   if (classification.error !== null) context.log.error("classify-error", { name: classification.error });
 
   const today = todayIn(zone, now);

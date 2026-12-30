@@ -53,6 +53,15 @@
       }
     },
     {
+      "name": "done-with-no-relation-dropped",
+      "issue": "relations_dropped",
+      "value": {
+        "state": "done",
+        "entries": 1,
+        "relations_dropped": 0
+      }
+    },
+    {
       "name": "skipped-for-unknown-reason",
       "issue": "reason",
       "value": {

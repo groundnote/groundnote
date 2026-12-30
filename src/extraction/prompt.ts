@@ -20,6 +20,7 @@ const SYSTEM = [
   "- A subject field (fact.subject, resolution.subjects, trait.person) names who or what the statement is about; a role field (debtor, creditor, asked_by, asked_of, decided_by) names who holds that role. Take a participant only when the statement is about them or they hold the role, never the speaker only because they said it. A system, product, company, project or topic that is no participant: declare it in new_entities.",
   "- fact and trait `key` and `value`: key and value are both set or both null; value only with a key from TRAIT KEYS. With TRAIT KEYS (none) or no fitting key, both are null and the value goes into statement.",
   "- new_entities `type`: only one of ENTITY TYPES, spelled as listed.",
+  "- relations `kind`: only one of RELATION KINDS, spelled as listed. Read it as a claim about the named one, 'this is a <kind> of ours', and write it only when the source carries that claim: a kind that is merely close makes a false claim. For many statements no kind is true; then, and when in doubt, leave the relation out and keep the statement.",
   "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason. `stated` sets rationale and rationale_quote, `not-stated` sets both to null. Only a resolution has motivated_by.",
   "- commitment: `due` is a date only when the source names or implies one (`derived` for 'by Friday', counted from TODAY); else `none` with `stated`.",
   "- event: `occurred` fits `precision`: instant an ISO time in UTC ending in Z, day YYYY-MM-DD, month YYYY-MM.",
@@ -95,13 +96,14 @@ function mailContextUnits(context: NonNullable<ContextPack["mail_context"]>): Te
   return units;
 }
 
-function packUnits(pack: ContextPack): TextUnit[] {
+function packUnits(pack: ContextPack, relationKinds: readonly string[]): TextUnit[] {
   const units: TextUnit[] = [
     plain(`SOURCE ${pack.source.kind}, version ${String(pack.source.version)}, at ${pack.source.occurred_at}; window ${String(pack.window.index)} of ${String(pack.window.count)}; quoted below as source=${SRC}`),
     plain(`TODAY ${pack.today}`),
     plain(`KINDS ${pack.kinds.join(", ")}`),
     plain(`TRAIT KEYS ${pack.trait_keys.length === 0 ? "(none)" : pack.trait_keys.join(", ")}`),
     plain(`ENTITY TYPES ${pack.entity_types.join(", ")}`),
+    plain(`RELATION KINDS ${relationKinds.join(", ")}`),
   ];
   if (pack.source.title !== null) units.push(plain("TITLE"), foreign(pack.source.title, SRC));
   units.push(plain("PARTICIPANTS"));
@@ -119,8 +121,12 @@ function packUnits(pack: ContextPack): TextUnit[] {
   return units;
 }
 
-export function renderPrompt(pack: ContextPack, boundary: string = newBoundary()): RenderedPrompt {
-  return { system: SYSTEM, user: renderForModel(packUnits(pack), boundary, { foldRuns: true }) };
+/**
+ * `relationKinds` is `graph.relation_kinds`, names the configuration checked (D501). They are no field of the pack: an
+ * external runner that is not updated yet reads the pack strictly and sends the prompt as it came, so it names them too.
+ */
+export function renderPrompt(pack: ContextPack, relationKinds: readonly string[], boundary: string = newBoundary()): RenderedPrompt {
+  return { system: SYSTEM, user: renderForModel(packUnits(pack, relationKinds), boundary, { foldRuns: true }) };
 }
 
 const REMEDY_MARK = "\nYOUR PREVIOUS ANSWER WAS REFUSED. Fix exactly these points and answer again:\n";

@@ -1,6 +1,7 @@
 import type { Db } from "../db/connection.js";
 import type { EntryKind } from "../contracts/kinds.js";
 import { EntryKind as EntryKindSchema } from "../contracts/kinds.js";
+import { NO_RELATION_DROPPED } from "../domain/kinds/dropped-relations.js";
 import { statementKey } from "../domain/kinds/same-statement.js";
 
 /** What the nightly run reads from the copy of a scope file itself; counts and refs, no text. */
@@ -42,6 +43,8 @@ interface FiledRow {
   relations: string;
   details: string | null;
   expires_on: string | null;
+  /** It lost a relation, so it repeats nothing (D502). */
+  cut: 0 | 1;
 }
 
 function repeatsOf(rows: readonly FiledRow[]): { same_source: Count; other_source: Count } {
@@ -51,7 +54,7 @@ function repeatsOf(rows: readonly FiledRow[]): { same_source: Count; other_sourc
   for (const row of rows) {
     const kind = EntryKindSchema.parse(row.kind);
     const key = statementKey(kind, { statement: row.statement, relations: JSON.parse(row.relations), details: row.details === null ? null : JSON.parse(row.details), expires_on: row.expires_on });
-    if (key === null) continue;
+    if (key === null || row.cut === 1) continue;
     const before = seen.get(key) ?? { sources: new Set<string>(), said: new Set<string>() };
     // The same claim of another speaker of the source is a statement of its own, as in the proposal port (D437).
     const said = JSON.stringify([row.source_id, row.speaker]);
@@ -103,7 +106,7 @@ export function scopeFacts(db: Db, extractionGrant: string): ScopeFacts {
     repeats() {
       const rows = db
         .prepare<[string], FiledRow>(
-          `SELECT v.rule_id, v.kind, v.statement, v.source_id, v.speaker, v.relations, v.details, v.expires_on
+          `SELECT v.rule_id, v.kind, v.statement, v.source_id, v.speaker, v.relations, v.details, v.expires_on, NOT (${NO_RELATION_DROPPED}) AS cut
            FROM rule r JOIN rule_version v ON v.rule_id = r.id AND v.version = 1
            WHERE v.status = 'proposed' AND v.changed_by = ?
              AND NOT EXISTS (SELECT 1 FROM proposal_replaced p WHERE p.by_rule_id = r.id) ORDER BY r.seq`,

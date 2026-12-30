@@ -86,9 +86,10 @@ async function runWindow(llm: ExtractionModel, built: BuiltWindow): Promise<Wind
     participants: [],
     traitKeys: pack.trait_keys,
     entityTypes: pack.entity_types,
+    relationKinds: settings.graph.relation_kinds,
     kinds: pack.kinds,
   };
-  let prompt = renderPrompt(pack);
+  let prompt = renderPrompt(pack, settings.graph.relation_kinds);
   let usage = NO_USAGE;
   const issues: string[] = [];
   for (let attempt = 0; attempt <= INVALID_OUTPUT_RETRIES; attempt += 1) {
@@ -97,7 +98,7 @@ async function runWindow(llm: ExtractionModel, built: BuiltWindow): Promise<Wind
     const checked = checkWindow(frame, answer.text);
     if (checked.ok) return { entries: checked.entries, usage, calls: attempt + 1, issues, rejected: false };
     issues.push(...checked.issues.map(codeOf));
-    prompt = withRemedy(renderPrompt(pack), remedyOf(checked.issues));
+    prompt = withRemedy(renderPrompt(pack, settings.graph.relation_kinds), remedyOf(checked.issues));
   }
   return { entries: [], usage, calls: INVALID_OUTPUT_RETRIES + 1, issues, rejected: true };
 }
@@ -166,7 +167,7 @@ async function main(): Promise<void> {
   console.log(`mails ${String(mails.length)}, characters ${String(chars)}, planted ${String(planted)}, at a 20 000 seam ${String(seam.size)}`);
   for (const size of SIZES) {
     const windows = mails.flatMap((m) => built.get(`${String(size)} ${m.version.id}`) ?? []);
-    const needs = mails.map((m) => promptNeed((built.get(`${String(size)} ${m.version.id}`) ?? []).map((w) => renderPrompt(w.pack)), outputSchema(), inputFactorOf("internal", "live")));
+    const needs = mails.map((m) => promptNeed((built.get(`${String(size)} ${m.version.id}`) ?? []).map((w) => renderPrompt(w.pack, settings.graph.relation_kinds)), outputSchema(), inputFactorOf("internal", "live")));
     const need = needs.reduce((n, x) => n + neededWithRetry(x), 0);
     const estimate = price === undefined ? null : needs.reduce((n, x) => n + grantEstimateUsd(neededWithRetry(x), x.windows, price), 0);
     console.log(`windows ${String(size)}: ${String(windows.length)} windows, need_tokens ${String(need)}, estimate_usd ${estimate === null ? "n/a" : estimate.toFixed(2)}`);

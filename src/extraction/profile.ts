@@ -5,18 +5,19 @@ import { profileHash, type ExtractionProfile } from "../contracts/extraction.js"
  * Version of the rendered prompt; a change here is a change of `profile_hash` and a new job per version, unless
  * `SUPERSEDED_WITHOUT_REEXTRACTION` names the version before.
  */
-export const PROMPT_VERSION = "p5";
+export const PROMPT_VERSION = "p6";
 
 /**
- * Prompt versions the current one supersedes without a new job per stored version (D436, D476). Their results
+ * Prompt versions the current one supersedes without a new job per stored version (D436, D476, D501). Their results
  * (`done`, `empty`, `skipped`, `rejected_output`) stay the results of their versions; their open jobs take the current
  * hash, except a running claim and an open batch, which deliver under their own; a failed job, and a secret rejection
  * of another ruleset, gets a job of the current hash only through the operator's backfill (`settledBySuperseded`).
- * Re-extracting the store would cost its price again: `p4` changed how attachments are read and `p5` what is left out,
- * and a person withdraws what was adopted. `p3` stays listed, else a version extracted only under it would run again.
+ * Re-extracting the store would cost its price again: `p4` changed how attachments are read, `p5` what is left out and
+ * `p6` which kinds a relation may have, and a person withdraws what was adopted. `p4` and `p3` stay listed, else a version
+ * extracted only under one of them would run again.
  * A later version re-extracts unless it names its predecessors here, with the reason in its decision record.
  */
-export const SUPERSEDED_WITHOUT_REEXTRACTION: readonly string[] = ["p4", "p3"];
+export const SUPERSEDED_WITHOUT_REEXTRACTION: readonly string[] = ["p5", "p4", "p3"];
 
 /**
  * What of the config the extractor reads, and the version of the classification ruleset. The ruleset is no

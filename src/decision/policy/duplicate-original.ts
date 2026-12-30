@@ -1,6 +1,7 @@
 import { trustGroundsOf } from "../../config/approval.js";
 import { EXTRACTION_GRANT, MAX_ENTRIES_PER_SOURCE } from "../../contracts/extraction.js";
 import type { Db } from "../../db/connection.js";
+import { NO_RELATION_DROPPED } from "../../domain/kinds/dropped-relations.js";
 import { isOpenWhereStated, sameStatementKey, statementKey } from "../../domain/kinds/same-statement.js";
 import { requestOf, storedStatement, type StoredRow } from "../../domain/kinds/stored-request.js";
 import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
@@ -166,8 +167,8 @@ function extractionOverBound(db: Db, row: Head): boolean {
   return yielded > MAX_ENTRIES_PER_SOURCE;
 }
 
-/** A confirmed rule or an open proposal, neither it nor its source erased: what may be an original. */
-const HOLDS = `${RULE_NOT_REDACTED} AND ${SOURCE_NOT_REDACTED} AND (c.status = 'confirmed' OR EXISTS (SELECT 1 FROM open_proposal q WHERE q.rule_id = r.id))`;
+/** A confirmed rule or an open proposal, neither it nor its source erased, none that lost a relation (D502): what may be an original. */
+const HOLDS = `${RULE_NOT_REDACTED} AND ${SOURCE_NOT_REDACTED} AND ${NO_RELATION_DROPPED} AND (c.status = 'confirmed' OR EXISTS (SELECT 1 FROM open_proposal q WHERE q.rule_id = r.id))`;
 
 /** A confirmed rule valid on the day, which is bound three times. */
 const VALID_ON = "(c.valid_from <= ? AND (c.valid_until IS NULL OR c.valid_until > ?) AND (c.expires_on IS NULL OR c.expires_on >= ?))";

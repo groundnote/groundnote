@@ -1,6 +1,6 @@
 import { checkAccess, logAccess } from "../../auth/scope-check.js";
 import { ScopeName } from "../../config/file.js";
-import { ClaimRequest, ClaimResponse, JobId, ResultRequest, type ExtractionError } from "../../contracts/extraction.js";
+import { ClaimRequest, ClaimResponse, JobId, ResultRequest, type ExtractionError, type ResultResponse } from "../../contracts/extraction.js";
 import type { ExtractionService } from "../../extraction/service.js";
 import { scopeOfJob } from "../../extraction/service.js";
 import { callerOf } from "../route-context.js";
@@ -27,6 +27,17 @@ const MESSAGE: Readonly<Record<ExtractionError, string>> = {
   "lease-mismatch": "the lease does not belong to this claim",
   "windows-incomplete": "deliver exactly one output per window of the claim",
 };
+
+/**
+ * The answer without `relations_dropped` (D501): an external runner is updated on its own and reads the answer strictly,
+ * so a new key would fail its run after the server had booked the delivery. The count stands in the job and in the log.
+ */
+function forRunner(response: ResultResponse): ResultResponse {
+  if (response.outcome.state !== "done") return response;
+  const outcome = { ...response.outcome };
+  delete outcome.relations_dropped;
+  return { ...response, outcome };
+}
 
 export interface ExtractionRouteDeps extends RouteDeps {
   extraction: ExtractionService;
@@ -70,6 +81,6 @@ export function registerExtraction(app: App, deps: ExtractionRouteDeps): void {
     });
     if (!answer.ok) throw new ApiError(STATUS[answer.error], answer.error, { message: MESSAGE[answer.error] });
     deps.scopes.recordWrite(scope.data);
-    return c.json(answer.response, 200);
+    return c.json(forRunner(answer.response), 200);
   });
 }

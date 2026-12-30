@@ -121,7 +121,7 @@ function mailSource(mail: MailSpec): SourceRequest {
 }
 
 /** Files the statement through intake (no judge on that path) and records the judge's `supported` where asked. */
-function file(db: Db, c: Config, mail: MailSpec, quote: string, supported = true): string {
+function file(db: Db, c: Config, mail: MailSpec, quote: string, supported = true, relationsDropped = 0): string {
   const request = ProposalRequest.parse({
     scope: "acme",
     kind: "rule",
@@ -145,6 +145,7 @@ function file(db: Db, c: Config, mail: MailSpec, quote: string, supported = true
     feeders: c.feeders,
     release: undefined, agentEmails: new Set<string>(),
     log: jsonLogger(() => undefined, () => NOW),
+    relationsDropped,
   });
   if (!result.ok) throw new Error(`refused: ${result.refusal}`);
   const ruleId = result.created.ref.slice("rule/".length).split("@")[0] ?? "";
@@ -207,6 +208,17 @@ describe("the ground two-sources (architecture.md §17.4, E-008 V9)", () => {
     // Review R9: a person's decision on the absorbed proposal names why, and the confirmed statement.
     const decided = decide(db, other, { decision: "confirm", version: 1 }, { grantId: "person:1", identity: ANNA, now: NOW, lexical: DEFAULT_OPTIONS, structure: DECIDE_STRUCTURE });
     expect(decided).toMatchObject({ ok: false, error: { status: 409, code: "corroborated", current: `rule/${own}@3` } });
+  });
+
+  it.each([[1, 1], [1, 0], [0, 1]])("S17: the same words about two customers are no pair once a relation fell away (%i, %i)", (own, other) => {
+    const c = config();
+    const db = scope();
+    const ids = [file(db, c, ANNA_MAIL, QUOTE_A, true, own), file(db, c, KUNDE_MAIL, QUOTE_B, true, other)];
+    for (const id of ids) expect(twoSourcesNow(db, "acme", id, context(c))).toEqual({ holds: false, basis: "two-no-second-source" });
+    expect(rerunTrust(db, "acme", context(c)).adopted).toEqual([]);
+    expect(rerunApproval(db, "acme", context(c), { after: 0, dryRun: false, startedBy: "ops" }).adopted).toEqual([]);
+    expect(ids.map((id) => statusOf(db, id))).toEqual(["proposed", "proposed"]);
+    expect(nothingStored(db)).toBe(0);
   });
 
   it("D455: the approval rerun confirms through the pair and counts the absorbed partner as not-open", () => {

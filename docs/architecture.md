@@ -2161,7 +2161,8 @@ rejected or ended. The replaced rule is not reported as a possible duplicate.
 `authority`, `broker`, `system`); `graph.entity_types` gains `partner`, `authority`, `broker`,
 `supplier`, `system`. Writes are checked against the config (`400 validation-failed`, listing the
 allowed values); stored rows and search filters take any well-formed kind, so narrowing the config
-loses nothing.
+loses nothing. The extraction names the kinds to the model and drops a relation of another kind, not its
+statement (D501).
 
 **`scopes` (overrides 9).** `stages` is `{a: "on", b, c}` for that scope, the readiness of `/v1/status`.
 
@@ -11070,7 +11071,8 @@ the same-source match (D437), looks for an extraction proposal without `supersed
 quote judge or an attachment's quote, D414; review R1) for a head of another source with the same `statementKey`:
 candidates from `duplicateCandidates` with the statement as query (at most 20), a confirmed rule of the same kind (an
 open proposal may be the suspicious one a person rejects, which would swallow the statement for good: security review
-S1), neither it nor its source redacted, a commitment or question only while `open`, first filed first. A key of a
+S1), neither it nor its source redacted, a commitment or question only while `open`, first filed first; a statement that
+lost a relation matches nothing on either side (D502). A key of a
 source that corroborates a rule which is no longer a confirmed head (rejected, revoked, replaced, redacted) is given up
 on that source's next run and its link ends, so its statement is filed on its own (`releaseStaleCorroboration`). On a
 match the quote check of the new source runs as for a filed proposal (`refused` writes nothing), the
@@ -11117,7 +11119,7 @@ As built (V9, 2026-11-19, decision A of the coordinator 2026-11-19): V8 corrobor
 S1), so no link ever points at a proposal; `two-sources` reads pairs of open proposals instead. A proposal's pair
 (`twoSources`, `src/decision/policy/trust-refresh.ts`) is a proposal of another source the follow-up would read too,
 older or newer, with the same `statementKey` (candidates from `duplicateCandidates`, at most 20, of which at most 5 are
-checked for independence per run, partners without `supported` or with a dismissed ask not counted; the same kind, a commitment or question only while open, neither rule nor source redacted);
+checked for independence per run, partners without `supported` or with a dismissed ask not counted; the same kind, a commitment or question only while open, neither rule nor source redacted, none that lost a relation, D502);
 both found `supported` by the quote-support judge for their sources' current versions (`two-sources` needs `support`
 in the scope's `jev_uses`, `trust-two-sources-without-support`, and in a scope with any ground only a `supported` on a
 window of the own text alone counts, D467); no dismissed ask on either; and conditions 1–8, read in `src/decision/policy/independence.ts` rather than
@@ -11481,17 +11483,23 @@ where a front end cannot show all: a `resolution`; `key` or `value` set; a media
 `source_link` that no version of the source had; a quote that stands only in an attachment, with a speaker or without: a
 front end names the sender of the mail, not the author of the document; a `speaker` other than the one the source names
 at the quote, if it has segments; a `said_at` on another day (zone) than the place quoted, or than the source where it
-has no segments, by the date of every version of the source (a `manual` one has none), or a place so far into the source
-that it has no day; a relation of a `kind` outside `graph.relation_kinds`: a reader gets it, nothing holds what the
-extraction files against that list, and an account fits into it; a relation whose `ref` is not the ref of an entity,
-also one misspelt, or names a version (`@<n>`) the entity does not have: a reader gets it, and it may be a customer or
-account number; `keywords` or `reading` with payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`,
-`pay-account`, `pay-amount`; words about money, `pay-kw`, do not count); `valid_until` set; a commitment or question no
-longer open, or a commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an
-entity that is missing or erased; a name that cannot be shown for certain: another entity of the same name with the same
-path, an erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a
-letter, digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a
-look-alike word.
+has no segments, by the date and the segments of the version of the source it was filed from (`rule_source_check`,
+`proposed`; a `manual` source has no date), or a place so far into the source that it has no day; a relation of a `kind`
+outside `graph.relation_kinds`: a reader gets it, a statement filed before `p6` (D501) or under another list may carry
+one, and an account fits into it; a relation whose `ref` is not the ref of an entity, also one misspelt, or names a
+version (`@<n>`)
+the entity does not have: a reader gets it, and it may be a customer or account number; `keywords` or `reading` with
+payment data (`namesPayment`: `pay-iban`, `pay-iban-shape`, `pay-bic`, `pay-account`, `pay-amount` in one text; over all
+of these texts an account cut into pieces, or a place money may go to while any text of the version, also the statement
+or its quote, has a word about money, `pay-kw` or one of a list of its own (`MONEY_WORD`: bezahlen, Geld, Miete, Gebühr, Betrag,
+Empfänger, transfer, refund …, D502), which is no part of the ruleset: a number of six digits or more, unless every digit of it stands in a day, a time,
+a period or a year, a mail address, a domain, a link, the address of a wallet; a place seen whole in the statement or its
+quote, a number in whole groups of digits, does not count, nor does the word alone; `src/decision/policy/unseen-payment.ts`); a relation the extraction left
+out for its kind, of which only the number is kept (D502); `valid_until` set; a commitment or question no longer
+open, or a commitment handed off (`handoff`); more than five names in a list or one over 200 characters; an entity that
+is missing or erased; a name that cannot be shown for certain: another entity of the same name with the same path, an
+erased ancestor in the path it needs, the path's own `›`, letters of two scripts, a combining mark left on a letter,
+digits of another script, no letter or digit that `uniqueKey` keeps, a credential, an instruction or a look-alike word.
 
 **No field is forgotten** (`src/trust/told-fields.ts`): every column of a version, of its source and of the source's
 segments, attachments and participants, and every field of a relation, of the reading fields and of the details of each
@@ -11504,7 +11512,8 @@ own check.
 
 **Decidable here** is one rule for reading and answering (`answerabilityOf`, `src/trust/answerable.ts`), in code and not in
 the configuration (invariant 12): the front end shows all that counts. Only the page decides what the default view holds,
-what `confirms` cannot show, a statement with one of the exceptions `contradiction`, `unchecked-quote`, `access`, `large-subtree` or one the code does
+what `confirms` cannot show (also where the extraction left a relation out, though `uncertain` alone may be answered), a
+statement with one of the exceptions `contradiction`, `unchecked-quote`, `access`, `large-subtree` or one the code does
 not know, one with an open conflict (17.2) and one that replaces another (a yes would end that one unseen). Unlike
 `rule_attest` (check 6), `payment`, `external-sensitive`, `uncertain`, `volume`, `quality-gate`, `quote-support` and
 `one-off` may be answered: they ask for a person, and a person answers.

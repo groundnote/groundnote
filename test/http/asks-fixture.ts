@@ -59,6 +59,8 @@ export interface StatementOptions {
   auto?: boolean;
   supersedes?: string;
   validFrom?: string;
+  /** The version of the source it was filed from: the current one, unless given; `null` leaves the record out, as before scope 0008. */
+  sourceVersion?: number | null;
   /** Columns of its version, over everything else. */
   fields?: Row;
 }
@@ -67,6 +69,13 @@ export interface StatementOptions {
 export function propose(db: Db, seq: number, options: StatementOptions = {}): void {
   insert(db, "rule", ruleRow(seq));
   insert(db, "rule_version", version({ rule_id: idOf(seq), statement: `Statement number ${String(seq)}.`, supersedes: options.supersedes ?? null, valid_from: options.validFrom ?? "2026-03-12", ...options.fields }));
+  if (options.sourceVersion !== null) {
+    db.prepare(
+      `INSERT INTO rule_source_check (rule_id, rule_version, source_id, source_version, outcome, at)
+       SELECT v.rule_id, 1, s.id, coalesce(?, s.version), 'proposed', ? FROM rule_version v JOIN current_source s ON s.id = v.source_id
+       WHERE v.rule_id = ? AND v.version = 1 AND s.kind <> 'manual'`,
+    ).run(options.sourceVersion ?? null, NOW.toISOString(), idOf(seq));
+  }
   if (options.exceptions !== null) classify(db, seq, options.exceptions ?? [], options.auto === true);
 }
 

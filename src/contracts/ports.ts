@@ -41,6 +41,8 @@ export interface EntryProposal {
   answers: readonly EntryRef[];
   motivated_by: readonly EntryRef[];
   fulfils: readonly EntryRef[];
+  /** How many relations the delivery left out for their kind (D501), absent for none: a person decides the statement (D502). */
+  relations_dropped?: number;
 }
 
 /** `links_dropped`: the named links that fell away (D416), present only when one did. */

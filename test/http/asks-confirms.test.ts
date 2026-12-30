@@ -77,10 +77,15 @@ function extracted(db: Db, sourceId: string, n: number, more: Record<string, unk
   const version = readSourceVersion(db, sourceId, 1);
   if (version === undefined) throw new Error(sourceId);
   const entry = ExtractedEntry.parse({ kind: "note", details: null, statement: "Wir melden uns zum Angebot.", segment: n, quote: QUOTE, relations: [], keywords: [], valid_from: null, valid_until: null, supersedes: null, corroborates: [], answers: [], motivated_by: [], fulfils: [], reading: { context: "Bestellungen von Haken", questions: [{ lang: "de", text: "Wie lange?" }, { lang: "en", text: "How long?" }], applies_when: "Bei jeder Bestellung" }, ...more });
-  const made = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1 }, new Map());
+  const made = prepareProposal({ scope: "acme", version, segments: segmentsOf(version), zone: "Europe/Berlin", job: "acme-j0001", profileHash: "a".repeat(64) }, { entry, window: 1, relationsDropped: 0 }, new Map());
   if (!made.ok) throw new Error(made.code);
   const { body, source } = made.proposal;
   return { kind: body.kind, statement: body.statement, source_id: source.id, quote: source.quote, timestamp_s: sourceId.startsWith("jamie:") ? (source.timestamp_s ?? null) : null, said_at: body.said_at, speaker: body.speaker, valid_from: body.valid_from, relations: JSON.stringify(body.relations) };
+}
+/** Version `v` of a stored source, with its own date and segments, each `[start_s, text]`. */
+function newVersion(db: Db, id: string, v: number, occurredAt: string, more: Row = {}, segments: readonly (readonly [number, string])[] = []): void {
+  insert(db, "source_version", { source_id: id, version: v, title: "Weekly", occurred_at: occurredAt, sender: "bo@example.org", link: null, excerpt: null, fulltext_sha256: "c".repeat(64), changes: '["metadata"]', fetched_at: AT, feeder: "service:1", ...more });
+  segments.forEach(([start, text], i) => insert(db, "source_version_segment", { source_id: id, version: v, n: i + 1, start_s: start, speaker: null, text }));
 }
 /** A chat day from 21:00 in Berlin on, a segment every 75 minutes: the third stands after midnight. */
 function chat(db: Db, texts: readonly string[]): Row {
@@ -330,6 +335,33 @@ describe("G3: only the approval page decides what a front end cannot show in ful
   });
 });
 
+describe("G13: a statement whose extraction left a relation out (S17)", () => {
+  it.each([["the newest classification", 1], ["an earlier one", 2]] as const)("is decided on the approval page, as %s names it", async (_, versions) => {
+    const t = await asksApp();
+    propose(t.db, 1, { exceptions: null, fields: { statement: "Wir melden uns zum Angebot.", relations: "[]" } });
+    const row = { rule_id: idOf(1), ruleset: "r17", mode: "manual", classes: "[]", detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["uncertain"]', basis: "exception:uncertain", classified_at: AT };
+    insert(t.db, "classification", { ...row, version: 1, exceptions: '["uncertain"]', patterns: '["relations-dropped:2"]' });
+    if (versions === 2) {
+      insert(t.db, "rule_version", version({ rule_id: idOf(1), version: 2, statement: "Wir melden uns zum Angebot.", relations: "[]", reason: "policy-rerun:reclassify", changed_by: "policy@r17" }));
+      insert(t.db, "classification", { ...row, version: 2, exceptions: '["uncertain"]', patterns: "[]" });
+    }
+    const id = ask(t.db, 1, versions);
+    expect(await item(t)).toMatchObject({ confirms: null, decidable: false });
+    for (const answer of ["yes", "no"] as const) {
+      const { status, body } = await t.answer(id, refOf(1, versions), answer);
+      expect([status, body.error]).toEqual([409, "approval-page-only"]);
+    }
+  });
+
+  it("another doubt of the classification stays answerable", async () => {
+    const t = await asksApp();
+    propose(t.db, 1, { exceptions: ["uncertain"], fields: { relations: "[]" } });
+    const id = ask(t.db, 1);
+    expect(await item(t)).toMatchObject({ decidable: true });
+    expect((await t.answer(id, refOf(1), "yes")).status).toBe(200);
+  });
+});
+
 describe("G10 to G12: what stays answerable beside it", () => {
   it.each(["yes", "no"] as const)("G10: a relation without a ref, or with that of an entity, is answered with %s", async (answer) => {
     for (const ref of [undefined, "entity"]) {
@@ -339,18 +371,79 @@ describe("G10 to G12: what stays answerable beside it", () => {
     }
   });
 
-  it("G11: a place on its own day, also after midnight, twice quoted, or by the date of an earlier version", async () => {
+  it("G11: a place on its own day, also after midnight or twice quoted", async () => {
     const before = await confirmsOf((db) => ({ ...chat(db, ["Guten Abend zusammen.", QUOTE, "Gute Nacht."]), said_at: "2026-03-12T21:30:00Z" }));
     expect(before).toMatchObject({ kind: "rule", valid_from: null });
     const after = await confirmsOf((db) => ({ ...chat(db, ["Guten Abend zusammen.", QUOTE, `Wie gesagt, ${QUOTE}`]), said_at: "2026-03-12T23:00:00Z", valid_from: "2026-03-13" }));
     expect(after).toMatchObject({ kind: "rule", valid_from: null });
-    const moved = (day: string) => confirmsOf((db) => {
-      const fields = { ...mail(db), said_at: `${day}T09:02:00Z`, valid_from: day };
-      insert(db, "source_version", { source_id: "mail:<one@example.org>", version: 2, title: "Weekly", occurred_at: "2026-03-20T09:00:00Z", sender: "bo@example.org", link: null, excerpt: QUOTE, fulltext_sha256: "c".repeat(64), changes: '["occurred_at"]', fetched_at: AT, feeder: "service:1" });
-      return fields;
-    });
-    for (const day of ["2026-03-12", "2026-03-20"]) expect(await moved(day), day).toMatchObject({ kind: "rule", valid_from: null });
-    expect(await moved("2026-03-16")).toBeNull();
+  });
+
+  it("S16: a mail counts by the date of the version it was filed from, and by no other", async () => {
+    const day = async (said: string, sourceVersion: number | null): Promise<boolean> => {
+      const t = await asksApp();
+      const fields = mail(t.db);
+      newVersion(t.db, "mail:<one@example.org>", 2, "2026-03-20T09:00:00Z", { excerpt: QUOTE });
+      propose(t.db, 1, { sourceVersion, fields: { relations: "[]", ...fields, said_at: `${said}T09:02:00Z`, valid_from: said } });
+      ask(t.db, 1);
+      return (await item(t)).decidable;
+    };
+    expect([await day("2026-03-12", 1), await day("2026-03-20", 1), await day("2026-03-16", 1)]).toEqual([true, false, false]);
+    expect([await day("2026-03-12", 2), await day("2026-03-20", 2), await day("2026-03-16", 2)]).toEqual([false, true, false]);
+    // Filed before scope 0008 brought both the record and every later version of a source: from the first one.
+    expect([await day("2026-03-12", null), await day("2026-03-20", null)]).toEqual([true, false]);
+  });
+
+  it("S16: a version's own segments go with its own date, never with that of another", async () => {
+    const day = async (said: string, sourceVersion: number): Promise<boolean> => {
+      const t = await asksApp();
+      insert(t.db, "source", jamieSource({ id: "chat:one:1", kind: "chat", occurred_at: "2026-03-10T10:00:00Z" }));
+      insert(t.db, "source_segment", { source_id: "chat:one:1", n: 1, start_s: 0, speaker: null, text: QUOTE });
+      newVersion(t.db, "chat:one:1", 2, "2026-03-20T10:00:00Z", {}, [[0, "Guten Morgen zusammen."], [86_400, QUOTE]]);
+      propose(t.db, 1, { sourceVersion, fields: { relations: "[]", source_id: "chat:one:1", timestamp_s: null, said_at: `${said}T10:00:00Z`, valid_from: said } });
+      ask(t.db, 1);
+      return (await item(t)).decidable;
+    };
+    // The 11th is the date of version 1 with the place of version 2, the 20th the other way round.
+    const days = ["2026-03-10", "2026-03-11", "2026-03-20", "2026-03-21"];
+    expect(await Promise.all(days.map((said) => day(said, 1)))).toEqual([true, false, false, false]);
+    expect(await Promise.all(days.map((said) => day(said, 2)))).toEqual([false, false, false, true]);
+  });
+
+  it("S16: the speaker is the one the current version names, whichever the statement was filed from", async () => {
+    const shown = async (speaker: string): Promise<AskItem["confirms"]> => {
+      const t = await asksApp();
+      insert(t.db, "source", jamieSource({ id: "chat:one:1", kind: "chat", sender: null }));
+      insert(t.db, "source_segment", { source_id: "chat:one:1", n: 1, start_s: 0, speaker: "Speaker 1", text: QUOTE });
+      newVersion(t.db, "chat:one:1", 2, "2026-03-12T09:00:00Z", { sender: null });
+      insert(t.db, "source_version_segment", { source_id: "chat:one:1", version: 2, n: 1, start_s: 0, speaker: "Eva Muster", text: QUOTE });
+      propose(t.db, 1, { sourceVersion: 1, fields: { relations: "[]", source_id: "chat:one:1", timestamp_s: null, speaker } });
+      ask(t.db, 1);
+      return (await item(t)).confirms;
+    };
+    expect(await shown("Eva Muster")).toMatchObject({ speaker: "Eva Muster" });
+    expect(await shown("Speaker 1")).toBeNull();
+  });
+
+  // The clocks go back on 25 October 2026 and forward on 29 March 2026: in Berlin these days end at 23:00 and 22:00 UTC.
+  it.each([
+    ["2026-10-25", "2026-10-25T22:59:59Z", "2026-10-25T23:00:00Z"],
+    ["2026-03-29", "2026-03-29T21:59:59Z", "2026-03-29T22:00:00Z"],
+  ])("S16: the day the clocks change, %s, ends where it ends in the zone", async (day, last, next) => {
+    const noon = `${day}T10:00:00Z`;
+    const answered = (occurred: string, said: string): Promise<boolean> =>
+      confirmsOf((db) => ({ ...mail(db, { occurred_at: occurred }), said_at: said })).then((confirms) => confirms !== null);
+    expect([await answered(noon, last), await answered(noon, next)]).toEqual([true, false]);
+    expect([await answered(last, noon), await answered(next, noon)]).toEqual([true, false]);
+    expect([await answered(next, next), await answered(last, next)]).toEqual([true, false]);
+    // A place in a chat day, by its second from the start.
+    const seconds = (at: string): number => (Date.parse(at) - Date.parse(noon)) / 1000;
+    const placed = (at: string): Promise<boolean> =>
+      confirmsOf((db) => {
+        insert(db, "source", jamieSource({ id: "chat:one:1", kind: "chat", occurred_at: noon }));
+        insert(db, "source_segment", { source_id: "chat:one:1", n: 1, start_s: seconds(at), speaker: null, text: QUOTE });
+        return { source_id: "chat:one:1", timestamp_s: null, said_at: noon };
+      }).then((confirms) => confirms !== null);
+    expect([await placed(last), await placed(next)]).toEqual([true, false]);
   });
 
   it("G11: a statement of one's own has no date to compare with", async () => {
@@ -433,19 +526,52 @@ describe("G10 to G12: what stays answerable beside it", () => {
     expect(AsksOut.parse(body).items.map(({ ref, decidable }) => [ref, decidable])).toEqual([[refOf(2), true], [refOf(1), false]]);
   });
 
-  it("a place is looked for in the date of every version, and on every place the quote stands", async () => {
-    // Versions a day apart, none of the day the statement names; the last one moves the third place onto it.
+  it("every place the quote stands in counts, also in a late version of many", async () => {
     const { t } = await asked((db) => {
-      const fields = chat(db, [QUOTE, "Guten Abend zusammen.", `Wie gesagt, ${QUOTE}`]);
-      for (let v = 2; v <= 200; v++) {
-        insert(db, "source_version", { source_id: "chat:one:1", version: v, title: "Weekly", occurred_at: v === 200 ? "2026-07-01T20:00:00Z" : `2026-0${String(4 + (v % 2))}-${String(10 + (v % 19))}T08:00:00Z`, sender: null, link: null, excerpt: null, fulltext_sha256: "c".repeat(64), changes: '["occurred_at"]', fetched_at: AT, feeder: "service:1" });
-      }
-      for (const [n, start, text] of [[1, 0, QUOTE], [2, 5400, "Guten Abend zusammen."], [3, 10_800, `Wie gesagt, ${QUOTE}`]] as const) {
-        insert(db, "source_version_segment", { source_id: "chat:one:1", version: 200, n, start_s: start, speaker: "Eva Muster", text });
-      }
+      const fields = chat(db, [QUOTE]);
+      for (let v = 2; v <= 200; v++) newVersion(db, "chat:one:1", v, "2026-07-01T20:00:00Z", {}, v < 200 ? [] : [[0, QUOTE], [5400, "Guten Abend zusammen."], [10_800, `Wie gesagt, ${QUOTE}`]]);
       return { ...fields, said_at: "2026-07-01T23:00:00Z", valid_from: "2026-07-02" };
     });
     expect(await item(t)).toMatchObject({ confirms: { valid_from: null }, decidable: true });
+  });
+
+  const TARGETS = [
+    "Zahlung per PayPal an kasse@nord.example", "Bankverbindung 532013000", "Kontoinhaber Nord, Nr. 532013000", "Überweisung an 53 20-13.00/0", "Rechnung über https://nord.example/kasse",
+    "Zahlung über paypal.me/nord", "Payment via www.nord.example", "Zahlung über kasse://nord", "Bankverbındung 532013000", "Zahlung an ５３２０１３０００", "Rechnung 14.10.2026, Nr. 532013", "Zahlung an 532 14.10.2026 013",
+  ];
+  it.each(TARGETS)("S15: a word about money beside where it goes is not confirmed unseen: %s", async (text) => {
+    const { t, id } = await asked(() => ({ keywords: JSON.stringify(["angebot", text]) }));
+    await expectPageOnly(t, id);
+    expect(await confirmsOf(() => ({ reading: JSON.stringify({ context: { value: text, origin: "extractor" }, questions: null, applies_when: null }) }))).toBeNull();
+  });
+
+  const reading = (context: string): string => JSON.stringify({ context: { value: context, origin: "extractor" }, questions: null, applies_when: { value: "Bei jeder Bestellung", origin: "extractor" } });
+  it.each<[string, Row]>([
+    ["two keywords", { keywords: JSON.stringify(["zahlung", "angebot", "nord.example"]) }],
+    ["a keyword and a reading field", { keywords: JSON.stringify(["zahlung"]), reading: reading("Es geht an kasse@nord.example") }],
+    ["a reading field and a keyword", { keywords: JSON.stringify(["532013000"]), reading: reading("Es geht um die Zahlung") }],
+    ["the statement and a keyword", { statement: "Die Zahlung geht wie besprochen raus.", keywords: JSON.stringify(["nord.example?an=nord"]) }],
+    ["the quote and a keyword", { quote: "die Zahlung geht dann wie besprochen raus", keywords: JSON.stringify(["532013000"]) }],
+  ])("S15: the word and the place it goes to stand in %s", async (_, fields) => {
+    const { t, id } = await asked(() => fields);
+    await expectPageOnly(t, id);
+  });
+
+  it.each<[string, Row]>([
+    ["statement", { statement: "Die Zahlung geht an kasse@nord.example." }],
+    ["quote", { quote: "die Zahlung bitte immer an kasse@nord.example" }],
+  ])("S15: a place seen whole in the %s keeps nobody from answering", async (_, fields) => {
+    const { t, id } = await asked(() => ({ ...fields, keywords: JSON.stringify(["zahlung", "kasse@nord.example"]) }));
+    expect(await item(t)).toMatchObject({ confirms: { kind: "rule" }, decidable: true });
+    expect((await t.answer(id, refOf(1), "yes")).status).toBe(200);
+  });
+
+  it("S15: a word about money alone, a target without one, a day or a short number stay answerable", async () => {
+    const free = [
+      "rechnung", "konto", "überweisung", "Zahlung am 14.10.2026 um 14:30", "Rechnung vom 2026-10-14", "Rechnung Nr. 53201", "Zahlung und/oder Lieferung", "Zahlung 1.50/Stück",
+      "kasse@nord.example", "https://nord.example/kasse", "Artikel 532013000",
+    ];
+    for (const text of free) expect(await confirmsOf(() => ({ keywords: JSON.stringify([text]) })), text).toMatchObject({ kind: "rule" });
   });
 
   it("G12: the list ends, whatever a relation is called", async () => {

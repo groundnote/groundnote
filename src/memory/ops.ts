@@ -96,7 +96,7 @@ function openSuites(deps: MemoryOpsDeps, copyPath: string): OpenedSuites {
   const entries = new KindsEntryReadPort({ open, now, kinds: config.memory.kinds, recheckAfterDays: config.recheck_after_days });
   const knowledge = new KnowledgeService({ entries, identity, links: linksOf(config), scopes: { open }, config, now });
   return {
-    probe: new ModelExtractionProbe(deps.probe, config.memory.extraction.max_tokens_per_job),
+    probe: new ModelExtractionProbe(deps.probe, config.memory.extraction.max_tokens_per_job, config.graph.relation_kinds),
     identity,
     knowledge,
     entries,

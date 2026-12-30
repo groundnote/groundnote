@@ -91,6 +91,8 @@ export const TELL: KindTable = {
 interface VersionRow extends StoredRow {
   valid_until: string | null;
   source_kind: string;
+  /** The current version of the source, whose speakers a front end sees. */
+  source_version: number;
   sender: string | null;
   feeder: string;
 }
@@ -155,13 +157,16 @@ const SPEAKER_CHARS = 200;
 
 export type ConfirmsReader = (ruleId: string, version: number) => Confirms | null;
 
-/** Whether the policy's payment check finds something in these texts; handed in, since this layer reads no policy. */
-export type PaymentCheck = (texts: readonly ScanText[]) => boolean;
+/**
+ * Whether the policy's payment check finds something in the unseen texts, beside the ones a person sees; handed in, since this
+ * layer reads no policy.
+ */
+export type PaymentCheck = (unseen: readonly ScanText[], seen: readonly string[]) => boolean;
 
 /** What the rule goes by besides the store. */
 export interface ConfirmsRules {
   zone: string;
-  /** `graph.relation_kinds`: nothing else holds the kinds the extraction files against it. */
+  /** `graph.relation_kinds`; a stored statement may have been filed under another list. */
   relationKinds: readonly string[];
   namesPayment: PaymentCheck;
 }
@@ -174,7 +179,7 @@ function unseenTexts(row: Pick<StoredRow, "keywords" | "reading">): ScanText[] {
 
 /**
  * Reads what a yes to one version confirms; `null` where a front end cannot show all of it. One reader serves a list: it
- * holds the scope's entity names and the segments of each source it met. Fail closed: what `Confirms` does not admit (a
+ * holds the scope's entity names and the segments of each version of a source it met. Fail closed: what `Confirms` does not admit (a
  * name nobody may see, a sixth one, one that is too long) is not shown shortened, it goes to the page.
  */
 export function confirmsReader(db: Db, { zone, relationKinds, namesPayment }: ConfirmsRules): ConfirmsReader {
@@ -185,7 +190,7 @@ export function confirmsReader(db: Db, { zone, relationKinds, namesPayment }: Co
   /** The speaker to show; undefined where the source names another one at the quote. */
   const speakerOf = (row: VersionRow): string | null | undefined => {
     if (row.speaker === null) return null;
-    const stored = segments(row.source_id);
+    const stored = segments(row.source_id, row.source_version);
     if (stored.length > 0) {
       const window = row.source_kind === "jamie" ? (jamieWindows(stored)(row.timestamp_s ?? 0)?.core ?? []) : stored;
       if (labelAtQuote(window, row.quote)?.label?.slice(0, SPEAKER_CHARS) !== row.speaker) return undefined;
@@ -196,20 +201,20 @@ export function confirmsReader(db: Db, { zone, relationKinds, namesPayment }: Co
   return (ruleId, version) => {
     const row = db
       .prepare(
-        `SELECT v.*, s.kind AS source_kind, s.sender, s.feeder
+        `SELECT v.*, s.kind AS source_kind, s.version AS source_version, s.sender, s.feeder
            FROM rule_version v JOIN current_source s ON s.id = v.source_id WHERE v.rule_id = ? AND v.version = ?`,
       )
       .get(ruleId, version) as VersionRow | undefined;
     if (row?.valid_until !== null) return null;
     // The caller of a mediated source stated its sender, date and speakers; nothing here could tell them from fetched ones.
     if (isMediated({ kind: row.source_kind, feeder: row.feeder }) || !isLinkOfSource(db, row)) return null;
-    if (!isDayOfSource(db, row, () => segments(row.source_id), zone)) return null;
+    if (!isDayOfSource(db, row, segments, zone)) return null;
     // A document is not the word of who forwarded it, and a front end names only the sender of the mail.
     if (row.source_kind === "mail" && quoteFromAttachment(db, row.source_id, row.quote)) return null;
     const relations = z.array(Relation).parse(JSON.parse(row.relations));
     // A reader gets the kind, and no front end shows it.
     if (unknownRelationKind(relations, relationKinds) !== undefined) return null;
-    if (namesPayment(unseenTexts(row))) return null;
+    if (namesPayment(unseenTexts(row), [row.statement, row.quote])) return null;
     const kind = TELL[row.kind]?.(row.details === null ? null : JSON.parse(row.details), label, zone) ?? null;
     if (kind === null) return null;
     const usual = row.valid_from === dayInZone(new Date(row.said_at), zone) || row.valid_from === kind.day;
@@ -252,25 +257,45 @@ function secondsOf(row: VersionRow, segments: readonly SpokenSegment[]): number[
 }
 
 /**
- * Whether `said_at` falls on the day of the place quoted, by the date of any version of the source: else an old mail would
- * come back as said today. A meeting's place is the second the version names, which the quote check bound to the quote; in
- * a chat the quote may stand twice, so each of its places counts. A `manual` source has no date of its own. The day is
- * worked out once and compared as milliseconds: a source may have hundreds of versions, and seconds no date can hold.
+ * The version of the source the statement was filed from (`recordProposedCheck`), with its date. A statement without that
+ * record is older than scope 0008, which brought it together with every later version of a source: it is from the first.
  */
-function isDayOfSource(db: Db, row: VersionRow, segments: () => readonly SpokenSegment[], zone: string): boolean {
+function filedFrom(db: Db, row: VersionRow): { version: number; occurred_at: string } {
+  const version = (db.prepare("SELECT source_version FROM rule_source_check WHERE rule_id = ? AND outcome = 'proposed'").pluck().get(row.rule_id) as number | undefined) ?? 1;
+  const date = version === 1 ? db.prepare("SELECT occurred_at FROM source WHERE id = ?").pluck().get(row.source_id) : db.prepare("SELECT occurred_at FROM source_version WHERE source_id = ? AND version = ?").pluck().get(row.source_id, version);
+  return { version, occurred_at: date as string };
+}
+
+/**
+ * Whether `said_at` falls on the day of the place quoted: else an old mail would come back as said today. Date and place
+ * are those of the version the statement was filed from, never the date of one with the place of another, and one version
+ * is read however many the source has. A meeting's place is the second the version names, which the quote check bound to
+ * the quote; in a chat the quote may stand twice, so each of its places counts. A `manual` source has no date of its own.
+ * Compared as milliseconds, which hold seconds no date can.
+ */
+function isDayOfSource(db: Db, row: VersionRow, segments: SegmentReader, zone: string): boolean {
   if (row.source_kind === "manual") return true;
   const day = dayAround(row.said_at, zone);
   if (day === null) return false;
-  const seconds = secondsOf(row, row.timestamp_s === null ? segments() : []);
-  const dates = db.prepare("SELECT occurred_at FROM source WHERE id = @id UNION SELECT occurred_at FROM source_version WHERE source_id = @id").pluck().all({ id: row.source_id }) as string[];
-  return dates.map((date) => Date.parse(date)).some((date) => seconds.some((s) => date + s * 1000 >= day.start && date + s * 1000 < day.end));
+  const from = filedFrom(db, row);
+  const date = Date.parse(from.occurred_at);
+  const seconds = secondsOf(row, row.timestamp_s === null ? segments(row.source_id, from.version) : []);
+  return seconds.some((s) => date + s * 1000 >= day.start && date + s * 1000 < day.end);
 }
 
-function segmentReader(db: Db): (sourceId: string) => readonly SpokenSegment[] {
+/** The segments of one version of a source, in `n` order; version 1 stays in `source_segment`. */
+type SegmentReader = (sourceId: string, version: number) => readonly SpokenSegment[];
+
+function segmentReader(db: Db): SegmentReader {
   const known = new Map<string, readonly SpokenSegment[]>();
-  return (sourceId) => {
-    const read = known.get(sourceId) ?? (db.prepare("SELECT n, start_s, speaker, text FROM current_source_segment WHERE source_id = ? ORDER BY n").all(sourceId) as SpokenSegment[]);
-    known.set(sourceId, read);
-    return read;
+  const read = (sourceId: string, version: number): SpokenSegment[] =>
+    (version === 1
+      ? db.prepare("SELECT n, start_s, speaker, text FROM source_segment WHERE source_id = ? ORDER BY n").all(sourceId)
+      : db.prepare("SELECT n, start_s, speaker, text FROM source_version_segment WHERE source_id = ? AND version = ? ORDER BY n").all(sourceId, version)) as SpokenSegment[];
+  return (sourceId, version) => {
+    const key = `${String(version)} ${sourceId}`;
+    const segments = known.get(key) ?? read(sourceId, version);
+    known.set(key, segments);
+    return segments;
   };
 }

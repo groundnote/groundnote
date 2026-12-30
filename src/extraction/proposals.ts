@@ -99,6 +99,7 @@ export function prepareProposal(ctx: ProposalContext, checked: CheckedEntry, han
       answers: entry.answers,
       motivated_by: entry.motivated_by,
       fulfils: entry.fulfils,
+      ...(checked.relationsDropped > 0 ? { relations_dropped: checked.relationsDropped } : {}),
     },
   };
 }

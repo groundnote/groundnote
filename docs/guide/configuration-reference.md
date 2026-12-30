@@ -227,7 +227,7 @@ keys you choose (a scope name, a status name).
 |---|---|---|---|---|---|
 | `graph` | object | no | `{}` |  | Entity types, relation kinds and tree depth of the entity graph. |
 | `graph.entity_types` | array of string | no | `"organisation"`, `"department"`, `"project"`, `"customer"`, `"object"`, `"person"`, `"case"`, `"topic"`, `"partner"`, `"authority"`, `"broker"`, `"supplier"`, `"system"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | Types an entity may have; lower-case names, unique. |
-| `graph.relation_kinds` | array of string | no | `"customer"`, `"product"`, `"supplier"`, `"partner"`, `"authority"`, `"broker"`, `"system"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | What a rule can be about, each kind once; writes are checked against this list, stored rows stay as they are. |
+| `graph.relation_kinds` | array of string | no | `"customer"`, `"product"`, `"supplier"`, `"partner"`, `"authority"`, `"broker"`, `"system"` | at least 1 item, each: pattern `^[a-z][a-z0-9_]{1,29}$` | What a rule can be about, each kind once; writes are checked against this list, stored rows stay as they are. The extraction names every kind in its prompt and drops a relation of another kind, never its statement. A front end (`access.delegate`) can answer an ask only while every relation of its statement has one of these kinds, so taking one off the list sends such asks to the approval page. |
 | `graph.max_depth` | integer | no | `16` | 2 to 64 | Levels of the entity tree, the top level included; a deeper attach or move is refused (`depth-limit`). |
 | `graph.proposed_min_confidence` | number or null | no | `null` | 0 to 1 | Confidence from which a proposed link already counts in search bundles; `null`: only confirmed links count. |
 

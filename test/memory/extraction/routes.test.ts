@@ -124,6 +124,23 @@ describe("POST /v1/extraction/jobs/claim and /:id/result", () => {
     ]);
   });
 
+  /*
+   * An external runner is updated on its own and reads both answers with strict schemas: a new key fails its claim, or
+   * its delivery after the server has booked it (D501).
+   */
+  it("keeps the count of dropped relations out of the answer, which an older external runner reads strictly", async () => {
+    const w = setup();
+    const a = app(w, caller(["extract"]));
+    const claimed = (await (await post(a, "/v1/extraction/jobs/claim", { runner: "mini", scopes: ["acme"] })).json()) as { jobs: { job: string; lease: string; windows: { pack: object }[] }[] };
+    const job = claimed.jobs[0];
+    if (job === undefined) throw new Error("no job claimed");
+    expect(Object.keys(job.windows[0]?.pack ?? {}).sort()).toEqual(["candidates", "entity_types", "kinds", "participants", "previous", "scope", "segments", "source", "today", "trait_keys", "window"]);
+    const output = result([commitment({ relations: [{ kind: "hersteller", name: "Einkauf", ref: null }] })]);
+    const res = await post(a, `/v1/extraction/jobs/${job.job}/result`, { lease: job.lease, windows: [{ index: 1, output }], usage: USAGE });
+    expect(await res.json()).toEqual({ outcome: { state: "done", entries: 1 }, retry: null });
+    expect(JSON.parse(w.db.prepare("SELECT outcome FROM extraction_job").pluck().get() as string)).toEqual({ state: "done", entries: 1, relations_dropped: 1 });
+  });
+
   it("gives the external runner no retry once a rule of its packs was erased before the delivery: one send, the claim free (D473, R4)", async () => {
     const w = world();
     worlds.push(w);

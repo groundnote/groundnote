@@ -22,6 +22,8 @@ export interface WindowFrame {
   traitKeys: readonly string[];
   /** `graph.entity_types`; the remedy names them, since they are configuration, never source text. */
   entityTypes: readonly string[];
+  /** `graph.relation_kinds`; a relation of another kind falls away alone (D501). */
+  relationKinds: readonly string[];
   kinds: readonly EntryKind[];
 }
 
@@ -29,6 +31,8 @@ export interface CheckedEntry {
   entry: ExtractedEntry;
   /** The window the entry came from, so its handles resolve against that window's `new_entities`. */
   window: number;
+  /** Relations of this entry that fell away for their kind (D501). */
+  relationsDropped: number;
 }
 
 export type WindowCheck =
@@ -189,10 +193,31 @@ export function schemaIssue(label: string, issue: { path: readonly PropertyKey[]
   return `${label}, ${path.join(".").replaceAll(".[", "[") || "(root)"}: schema-${code}${reason}`;
 }
 
+const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
+
+const hasUnknownKind = (relation: unknown, allowed: readonly string[]): boolean =>
+  isObject(relation) && typeof relation.kind === "string" && !allowed.includes(relation.kind);
+
+/**
+ * The output without the relations of a kind outside `graph.relation_kinds`, and how many fell away per entry (D501).
+ * Before the schema, since that refuses a kind such as "Acme Ltd" by its form and with it every statement of the
+ * window. Only the kind decides here: the schema still judges every relation of a known kind, and one without a kind.
+ */
+function withoutUnknownRelations(value: unknown, allowed: readonly string[]): { value: unknown; dropped: readonly number[] } {
+  if (!isObject(value) || !Array.isArray(value.entries)) return { value, dropped: [] };
+  const checked = value.entries.map((entry: unknown) => {
+    if (!isObject(entry) || !Array.isArray(entry.relations)) return { entry, dropped: 0 };
+    const relations = entry.relations.filter((relation: unknown) => !hasUnknownKind(relation, allowed));
+    return { entry: { ...entry, relations }, dropped: entry.relations.length - relations.length };
+  });
+  return { value: { ...value, entries: checked.map((c) => c.entry) }, dropped: checked.map((c) => c.dropped) };
+}
+
 export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
   const label = `window ${String(frame.bounds.index)}`;
-  const value = parseOutput(output);
-  if (value === undefined) return { ok: false, issues: [`${label}: output-not-json`] };
+  const answer = parseOutput(output);
+  if (answer === undefined) return { ok: false, issues: [`${label}: output-not-json`] };
+  const { value, dropped } = withoutUnknownRelations(answer, frame.relationKinds);
   const parsed = ExtractionResult.safeParse(value);
   if (!parsed.success) {
     const issues = [...new Set(parsed.error.issues.slice(0, 20).map((issue) => schemaIssue(label, issue)))];
@@ -205,19 +230,23 @@ export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
     if (entity.participant !== null && !participants.has(entity.participant)) issues.push(`${label}, new_entities[${String(i)}].participant: participant-not-in-pack`);
     if (!frame.entityTypes.includes(entity.type)) issues.push(`${label}, new_entities[${String(i)}].type: entity-type-unknown, use one of ${frame.entityTypes.join(", ")}`);
   });
-  const entries = parsed.data.entries.map((entry, i) => ({ entry: checkEntry(frame, entry, `${label}, entries[${String(i)}]`, issues), window: frame.bounds.index }));
+  const entries = parsed.data.entries.map((entry, i) => ({ entry: checkEntry(frame, entry, `${label}, entries[${String(i)}]`, issues), window: frame.bounds.index, relationsDropped: dropped[i] ?? 0 }));
   return issues.length > 0 ? { ok: false, issues } : { ok: true, entries, newEntities: parsed.data.new_entities };
 }
 
-/** Overlapping windows see the same statement twice: one per normalized quote and kind stays. */
+/**
+ * Overlapping windows see the same statement twice: the first per normalized quote and kind stays, with the highest number
+ * of relations any copy lost, so a person decides it also where only a later copy named one of an unknown kind (D502).
+ */
 export function dedupeAcrossWindows(entries: readonly CheckedEntry[]): CheckedEntry[] {
-  const seen = new Set<string>();
-  return entries.filter(({ entry }) => {
-    const key = `${entry.kind}\n${normalizedQuote(entry.quote)}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const kept = new Map<string, CheckedEntry>();
+  for (const copy of entries) {
+    const key = `${copy.entry.kind}\n${normalizedQuote(copy.entry.quote)}`;
+    const first = kept.get(key);
+    if (first === undefined) kept.set(key, copy);
+    else if (copy.relationsDropped > first.relationsDropped) kept.set(key, { ...first, relationsDropped: copy.relationsDropped });
+  }
+  return [...kept.values()];
 }
 
 /** The remedy for the one more attempt: the issues, capped to what the result shape allows. */

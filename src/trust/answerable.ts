@@ -1,5 +1,6 @@
 import type { MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
+import { relationsDropped } from "../domain/kinds/dropped-relations.js";
 import { keyedReader, type KeyedReader } from "../domain/keyed-opposites.js";
 import { confirmsReader, type Confirms, type ConfirmsReader, type ConfirmsRules } from "./confirms.js";
 import { conflictsOf, heldFromDefaultView, storedExceptions } from "./level.js";
@@ -57,7 +58,8 @@ export function answerReading(db: Db, rules: ConfirmsRules, keyed: KeyedReader =
 export function answerabilityOf(db: Db, ruleId: string, version: number, reading: AnswerReading): Answerability {
   if (heldFromDefaultView(db, ruleId, version)) return { held: true, confirms: null, quoteDoubted: false, answerable: false };
   const exceptions = storedExceptions(db, ruleId, version) ?? [];
-  const confirms = reading.confirms(ruleId, version);
+  // A yes would confirm the statement without the relation it lost, and only the approval page says that it did (D502).
+  const confirms = relationsDropped(db, ruleId) > 0 ? null : reading.confirms(ruleId, version);
   const shown = { held: false, confirms, quoteDoubted: exceptions.includes("quote-support" satisfies MandatoryException) };
   if (confirms === null || !exceptions.every((exception) => ANSWERED.has(exception))) return { ...shown, answerable: false };
   const supersedes = db.prepare("SELECT supersedes FROM rule_version WHERE rule_id = ? AND version = ?").pluck().get(ruleId, version) as string | null;

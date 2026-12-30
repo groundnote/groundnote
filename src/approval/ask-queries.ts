@@ -1,6 +1,6 @@
 import { MANDATORY_EXCEPTIONS, trustGroundsOf, type ApprovalConfig, type MandatoryException } from "../config/approval.js";
 import type { Db } from "../db/connection.js";
-import { namesPayment } from "../decision/policy/classify.js";
+import { namesPayment } from "../decision/policy/unseen-payment.js";
 import { followable, statementSources, twoSourcesNow, type PairReading, type StatementSources } from "../decision/policy/trust-refresh.js";
 import { latestSourceVersion } from "../domain/source-read.js";
 import { dismissedByPerson, operatorSelf } from "../trust/grounds.js";
@@ -217,7 +217,7 @@ interface Instance {
 
 /** What the rule for a front end reads, for the list and for the answer alike. */
 export function frontEndReading(db: Db, instance: Instance, keyed?: KeyedReader): AnswerReading {
-  return answerReading(db, { zone: instance.zone, relationKinds: instance.graph.relation_kinds, namesPayment: (texts) => namesPayment(texts, instance.approval) }, keyed);
+  return answerReading(db, { zone: instance.zone, relationKinds: instance.graph.relation_kinds, namesPayment: (unseen, seen) => namesPayment(unseen, seen, instance.approval) }, keyed);
 }
 
 /**
