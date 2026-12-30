@@ -8,6 +8,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.6.0] - 2026-12-30
 
+### Breaking
+
+- A reason for a decision, a bulk decision or a retract must not start with `answer:`; the prefix is reserved, like
+  `attest:`. Such a reason was accepted before.
+
 ### Added
 
 - A front end of your own can show a person the open asks and pass on their yes or no: `GET /v1/asks` and
@@ -30,14 +35,15 @@ All notable changes to this project are documented here. The format follows
   page names how many are missing (D502). Nothing is extracted again: `p6`
   supersedes `p5`, `p4` and `p3`. **An external runner need not be updated:** the claim and the answer keep their fields,
   the kinds come in the prompt and the count stays on the server. `p6` is a new fingerprint of the quality run (D347):
-  where an eval set is set up, run `groundnote eval run` before going live.
+  where an eval set is set up, run `groundnote eval run` before going live. **Going back to 0.5.4** needs the block
+  `access.delegate` out of the configuration first, and has two consequences: 0.5.4 does not know `p6` as superseded, so
+  its first claim per scope extracts every source version again that only `p6` has extracted, at its price; and a
+  re-classification there forgets that a statement lost a relation, so a scope that adopts by itself may adopt it.
 - The limits on open asks (10 per agent, 20 per person, 200 per scope) count only asks a person can still decide. One on
   a replaced, superseded, rejected or erased statement stays on the approval page until dismissed but no longer takes a
   place, so the page can list more than 200.
 - The approval page shows the id a relation carries beside its name, such as a customer number: every reader gets it once
   the statement is confirmed.
-- A reason for a decision, a bulk decision or a retract must not start with `answer:`; the prefix is reserved, like
-  `attest:`.
 
 ## [0.5.4] - 2026-12-19
 
