@@ -7,12 +7,12 @@ The working list with files, constraints and open questions is
 [docs/architecture.md §15](docs/architecture.md#15-next-slices). Search proposals backed by
 measurements are in [docs/roadmap.md](docs/roadmap.md).
 
-## Now: 0.5.4
+## Now: 0.6.0
 
-A patch release, in which a scope can keep the order of stages a and b while stage c still filters and judges its
-searches (`scopes[].search_order: "pool"`), and `coverage` and the JEV verdict are assessed on what the agent receives;
-0.5.3 stopped the standing dry run on the approval page from holding the server for seconds, and 0.4.0 brought that
-policy, which a person attests per scope, and the runner installed from the release image. What each release contains is in the
+A minor release, in which a front end of the operator can show a person the open asks and pass on their yes or no
+(`access.delegate`, off without the block), and the extraction names the configured relation kinds to the model and drops
+a relation of any other; 0.5.4 let a scope keep the order of stages a and b while stage c filters, and 0.4.0 brought the
+standing policy, which a person attests per scope, and the runner installed from the release image. What each release contains is in the
 [changelog](CHANGELOG.md); the steps are in [docs/releasing.md](docs/releasing.md).
 
 Groundnote is early, and the API may still change.

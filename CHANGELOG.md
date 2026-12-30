@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
 ### Added
 
 - A front end of your own can show a person the open asks and pass on their yes or no: `GET /v1/asks` and
@@ -1274,7 +1276,8 @@ The first release. Groundnote is early: the API may still change.
 - Approval form failed with `csrf-failed` in real browsers; approval pages now send
   `Referrer-Policy: same-origin`.
 
-[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.5.4...HEAD
+[Unreleased]: https://github.com/groundnote/groundnote/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/groundnote/groundnote/compare/v0.5.4...v0.6.0
 [0.5.4]: https://github.com/groundnote/groundnote/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/groundnote/groundnote/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/groundnote/groundnote/compare/v0.5.1...v0.5.2
