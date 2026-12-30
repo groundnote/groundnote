@@ -180,10 +180,15 @@ describe("the frame of prompt p3 (D413)", () => {
 describe("relation kinds (prompt p6, D501)", () => {
   const pack = validFixture("extraction/context-pack", "first-version", ContextPack);
 
-  it("names the kinds of the instance beside the other vocabularies and tells the model to leave out what fits none", () => {
+  it("names the kinds of the instance beside the other vocabularies and tells the model to write a kind only as a true claim", () => {
     const { system, user } = renderPrompt(pack, ["customer", "hersteller"], B);
     expect(user.split("\n")).toContain("RELATION KINDS customer, hersteller");
-    expect(system).toMatch(/- relations `kind`: only one of RELATION KINDS, spelled as listed; leave out a relation that fits none of them\./);
+    const rule = system.split("\n").find((line) => line.startsWith("- relations `kind`:"));
+    expect(rule).toMatch(/only one of RELATION KINDS, spelled as listed\./);
+    expect(rule).toMatch(/only when the source carries that claim: a kind that is merely close makes a false claim\./);
+    expect(rule).toMatch(/when in doubt, leave the relation out and keep the statement\.$/);
+    // The kinds are the operator's: the rule names none of them.
+    for (const kind of DEFAULT_RELATION_KINDS) expect(rule).not.toMatch(new RegExp(`\\b${kind}\\b`, "i"));
   });
 
   it("names every kind of a long list: a cut one would have the model leave out an allowed kind", () => {

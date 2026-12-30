@@ -20,7 +20,7 @@ const SYSTEM = [
   "- A subject field (fact.subject, resolution.subjects, trait.person) names who or what the statement is about; a role field (debtor, creditor, asked_by, asked_of, decided_by) names who holds that role. Take a participant only when the statement is about them or they hold the role, never the speaker only because they said it. A system, product, company, project or topic that is no participant: declare it in new_entities.",
   "- fact and trait `key` and `value`: key and value are both set or both null; value only with a key from TRAIT KEYS. With TRAIT KEYS (none) or no fitting key, both are null and the value goes into statement.",
   "- new_entities `type`: only one of ENTITY TYPES, spelled as listed.",
-  "- relations `kind`: only one of RELATION KINDS, spelled as listed; leave out a relation that fits none of them.",
+  "- relations `kind`: only one of RELATION KINDS, spelled as listed. Read it as a claim about the named one, 'this is a <kind> of ours', and write it only when the source carries that claim: a kind that is merely close makes a false claim. For many statements no kind is true; then, and when in doubt, leave the relation out and keep the statement.",
   "- resolution: rationale_state is `stated` only with a verbatim rationale_quote; never invent a reason. `stated` sets rationale and rationale_quote, `not-stated` sets both to null. Only a resolution has motivated_by.",
   "- commitment: `due` is a date only when the source names or implies one (`derived` for 'by Friday', counted from TODAY); else `none` with `stated`.",
   "- event: `occurred` fits `precision`: instant an ISO time in UTC ending in Z, day YYYY-MM-DD, month YYYY-MM.",

@@ -376,7 +376,8 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   lasting fact worded as current (`aktuell nutzen wir …`) stays, no date is added. Commitments, appointments, decisions,
   rules, offers to someone, invoice amounts with their due date, orders and changes of an own contract always stay, and
   `PREVIOUS ENTRIES` go before the exclusions.
-- Prompt `p6` (D501) adds `RELATION KINDS` and the rule to leave out a relation that fits none of them. It supersedes `p5`,
+- Prompt `p6` (D501) adds `RELATION KINDS` and the rule to write a kind only as a true claim about the named one ("this is
+  a <kind> of ours"), else to leave the relation out and keep the statement. It supersedes `p5`,
   `p4` and `p3` without re-extraction, by the rule of the next item.
 - The switch to `p5`, and to `p6` alike, starts no ended job: the newest superseded job of a version decides
   (`settledBySuperseded`). Results (`done`, `empty`, `skipped`, `rejected_output`) stay; a failure, and a secret rejection of another ruleset, gets a
