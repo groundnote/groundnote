@@ -277,4 +277,17 @@ describe("relations of an unknown kind (D501)", () => {
     const kept = dedupeAcrossWindows([...checked.entries, ...checked.entries]);
     expect(kept.map((e) => e.relationsDropped)).toEqual([1]);
   });
+
+  it.each([[[0, 1], 1], [[2, 1], 2], [[0, 3, 1], 3]])("keeps the highest number of the copies %j: a window may have left out what another did not name (S21)", (dropped, highest) => {
+    const copies = dropped.map((n) => {
+      const checked = checkWindow(frame, result([commitment({ relations: [relation("customer"), ...Array.from({ length: n }, () => relation("hersteller"))] })]));
+      if (!checked.ok) throw new Error(checked.issues.join("; "));
+      return checked.entries;
+    });
+    const other = checkWindow(frame, result([commitment({ kind: "rule", details: null, reading: { ...READING, applies_when: "Bei jeder Preisliste." } })]));
+    if (!other.ok) throw new Error(other.issues.join("; "));
+    const kept = dedupeAcrossWindows([...(copies[0] ?? []), ...other.entries, ...copies.slice(1).flat()]);
+    expect(kept.map((e) => [e.entry.kind, e.relationsDropped])).toEqual([["commitment", highest], ["rule", 0]]);
+    expect(kept[0]?.entry).toEqual(copies[0]?.[0]?.entry);
+  });
 });

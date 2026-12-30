@@ -65,7 +65,7 @@ describe("an account cut into several texts", () => {
 
 describe("words about money the ruleset does not have (S18)", () => {
   it.each([
-    "Nord wird künftig monatlich bezahlt.", "Die Bezahlung läuft über Nord.", "Wir zahlen das künftig an Nord.", "Nord zahlt das zurück.", "Das Geld geht an Nord.", "Die Miete geht an Nord.", "Die Kaltmiete geht an Nord.", "Die Mieten gehen an Nord.", "Der Mietzins geht an Nord.", "Das Bargeld geht an Nord.", "Der Geldeingang ist bei Nord.",
+    "Nord wird künftig monatlich bezahlt.", "Die Bezahlung läuft über Nord.", "Wir zahlen das künftig an Nord.", "Nord zahlt das zurück.", "Zahlen Sie an Nord.", "Das ist an Nord zu zahlen.", "Das Zahlen an Nord ist neu.", "DIE ZAHLEN DAS AN NORD.", "Das Geld geht an Nord.", "Die Miete geht an Nord.", "Die Kaltmiete geht an Nord.", "Die Mieten gehen an Nord.", "Der Mietzins geht an Nord.", "Das Bargeld geht an Nord.", "Der Geldeingang ist bei Nord.",
     "Die Gebühr geht an Nord.", "Die Mahngebühren gehen an Nord.", "Das Honorar geht an Nord.", "Der Betrag geht an Nord.", "Die Beträge gehen an Nord.", "Die Bankleitzahl von Nord hat sich geändert.",
     "Der Empfänger ist jetzt Nord.", "Das läuft über die Kreditkarte von Nord.", "Please transfer it to Nord.", "The refund goes to Nord.", "DIE GEBÜHR GEHT AN NORD.",
   ])("%s", (statement) => {
@@ -78,6 +78,12 @@ describe("words about money the ruleset does not have (S18)", () => {
     "Nord hat einen Beitrag geschrieben.", "Das gebührt den Kollegen von Nord.", "Nord hat sich gemeldet.", "Zahlreiche Haken liegen bei Nord.", "Der Wissenstransfer mit Nord läuft.",
   ])("not: %s", (statement) => {
     expect(names(["kasse@nord.example"], statement)).toBe(false);
+  });
+
+  it("the figures count as well: their word is the verb's, and its capital letter is the source's (R24, DG8)", () => {
+    expect(names(["kasse@nord.example"], "Die Zahlen von Nord stimmen.")).toBe(true);
+    expect(names(["angebot"], "Die Zahlen von Nord stimmen.")).toBe(false);
+    expect(names(["kasse@nord.example"], "Die Kennzahlen und die Zahl der Haken stimmen.")).toBe(false);
   });
 
   it("in a keyword as in the statement, and with letters that only look like it", () => {

@@ -602,10 +602,13 @@ carries no ground either.
 
 `relations-dropped:<n>` (D502) is kept the same way and nothing lifts it: the stored statement does not show that a
 relation is missing. Without it neither the contradiction check (`contra-overlap` needs the same `ref`) nor the "same
-statement" (`statementKey`) can tell the statement from the same words about another customer. So it is held for a person in every mode and with every
-trust ground, matches no other statement (no repeat of the same source, no corroboration, no pair of `two-sources`, no
-original of a discard), and the approval page names the number beside the decision, never the kind. It does not wait for
-the quote judge: a person decides it whatever the judge says.
+statement" (`statementKey`) can tell the statement from the same words about another customer. So no mode and no trust
+ground ever adopts it: it is held for a person. One exception, which only rejects: a standing policy a person attested
+with `volume-any` (§17.8) discards it without a look at it alone where it is held by `volume` as well. All this holds
+only for a relation the server left out; one the model never wrote is not counted (D502). The statement matches no other
+(no repeat of the same source, no corroboration, no pair of `two-sources`, no original of a discard), and the approval
+page names the number beside the decision, never the kind. It does not wait for the quote judge, whose answer would not
+lift the exception.
 
 `external-sensitive` and `attachment-unreadable` read the sender of §4, so for a meeting they rest on the basis ids of its speakers table
 (`sender-jamie`, `sender-jamie-no-participants`, `sender-jamie-quote-unlocated`, `sender-jamie-speaker-missing`, `-unmatched`, `-ambiguous`,

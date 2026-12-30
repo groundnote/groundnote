@@ -556,7 +556,7 @@ function quoteLostWarning(page: RulePage): Html {
 function droppedRelations(page: RulePage): Html {
   const n = page.relationsDropped;
   if (n === 0) return html``;
-  const text = n === 1 ? "1 relation was left out: its kind is not in the list." : `${String(n)} relations were left out: their kinds are not in the list.`;
+  const text = n === 1 ? "1 relation was left out: its kind is not among the configured relation kinds." : `${String(n)} relations were left out: their kinds are not among the configured relation kinds.`;
   return html`<p class="alert" id="relations-dropped" role="alert">${text}</p>`;
 }
 

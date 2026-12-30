@@ -193,7 +193,7 @@ describe("the approval page names the number, never the kind (S17)", () => {
   };
 
   it("beside the decision, in the singular and the plural, and only where one fell away", async () => {
-    for (const [dropped, text] of [[1, "1 relation was left out: its kind is not in the list."], [2, "2 relations were left out: their kinds are not in the list."]] as const) {
+    for (const [dropped, text] of [[1, "1 relation was left out: its kind is not among the configured relation kinds."], [2, "2 relations were left out: their kinds are not among the configured relation kinds."]] as const) {
       const db = scope();
       const shown = await page(db, idOf(await port(db).propose(note(dropped))));
       expect(shown).toContain(text);

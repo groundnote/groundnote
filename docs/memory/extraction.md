@@ -323,9 +323,9 @@ platform.claude.com `api/messages/batches/*`, retrieved 2026-11-09.
   schema would refuse by its form (`Acme Ltd`), falls away before the schema check, without a second call: the
   statement, its quote and its other relations stay. How many fell away from the statements a job filed stands in the
   outcome as `relations_dropped` and in the log line `extraction-relations-dropped`, without the kind, which is the
-  model's word. Such a statement is never adopted without a person: `EntryProposal.relations_dropped` carries the number to
-  the intake, which files it at once, without the quote judge, as `uncertain` with `relations-dropped:<n>` (D502,
-  approval-modes.md §5.4). What else is wrong with a relation is refused as before.
+  model's word. Of several copies of a statement from overlapping windows the highest number counts. Such a statement is
+  never adopted without a person: `EntryProposal.relations_dropped` carries the number to the intake, which files it at
+  once, without the quote judge, as `uncertain` with `relations-dropped:<n>` (D502, approval-modes.md §5.4). What else is wrong with a relation is refused as before.
 - The kinds come from the parsed configuration alone (`[a-z][a-z0-9_]{1,29}`), at least one, without an upper limit:
   every one is named, since a cut list would have the model leave out an allowed kind. A long list counts in the need of
   each window, so one that is too long holds the job as `job-limit` without a call.

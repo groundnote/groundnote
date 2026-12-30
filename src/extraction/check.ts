@@ -234,15 +234,19 @@ export function checkWindow(frame: WindowFrame, output: unknown): WindowCheck {
   return issues.length > 0 ? { ok: false, issues } : { ok: true, entries, newEntities: parsed.data.new_entities };
 }
 
-/** Overlapping windows see the same statement twice: one per normalized quote and kind stays. */
+/**
+ * Overlapping windows see the same statement twice: the first per normalized quote and kind stays, with the highest number
+ * of relations any copy lost, so a person decides it also where only a later copy named one of an unknown kind (D502).
+ */
 export function dedupeAcrossWindows(entries: readonly CheckedEntry[]): CheckedEntry[] {
-  const seen = new Set<string>();
-  return entries.filter(({ entry }) => {
-    const key = `${entry.kind}\n${normalizedQuote(entry.quote)}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const kept = new Map<string, CheckedEntry>();
+  for (const copy of entries) {
+    const key = `${copy.entry.kind}\n${normalizedQuote(copy.entry.quote)}`;
+    const first = kept.get(key);
+    if (first === undefined) kept.set(key, copy);
+    else if (copy.relationsDropped > first.relationsDropped) kept.set(key, { ...first, relationsDropped: copy.relationsDropped });
+  }
+  return [...kept.values()];
 }
 
 /** The remedy for the one more attempt: the issues, capped to what the result shape allows. */
