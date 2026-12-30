@@ -14,7 +14,7 @@ All notable changes to this project are documented here. The format follows
   D500). Each ask names what a yes confirms besides the statement (`confirms`, such as who owes what until when) and
   whether the quote is in doubt (`quote_doubted`). What needs the approval page (a conflict, a statement that replaces
   another, a held or unclassified one, one whose fields cannot all be shown, such as a relation of a kind outside
-  `graph.relation_kinds`, a payment target among the keywords or a quote out of an attachment, …) is marked and answered
+  `graph.relation_kinds`, a payment target among the keywords, a relation the extraction left out or a quote out of an attachment, …) is marked and answered
   there only. Without the block both paths answer `401`. **Roll out the image before the configuration:** the `access`
   schema is strict, so an older image refuses the key and does not start.
 
@@ -23,7 +23,9 @@ All notable changes to this project are documented here. The format follows
 - The extraction names the kinds of `graph.relation_kinds` to the model (prompt `p6`) and drops a relation of any other
   kind when a result comes in. The statement, its quote and its other relations stay, without a second call. Before, a
   made-up kind was filed as it came, or, if its form was wrong, could cost the source its statements. The outcome counts them
-  (`relations_dropped`), as does the log line `extraction-relations-dropped` (D501). Nothing is extracted again: `p6`
+  (`relations_dropped`), as does the log line `extraction-relations-dropped` (D501). A statement that lost a relation is
+  never adopted without a person, in no mode and by no trust ground, and counts as the repeat of no other; the approval
+  page names how many are missing (D502). Nothing is extracted again: `p6`
   supersedes `p5`, `p4` and `p3`. **An external runner need not be updated:** the claim and the answer keep their fields,
   the kinds come in the prompt and the count stays on the server. `p6` is a new fingerprint of the quality run (D347):
   where an eval set is set up, run `groundnote eval run` before going live.

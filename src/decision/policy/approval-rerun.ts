@@ -2,6 +2,7 @@ import type { Db } from "../../db/connection.js";
 import type { ScratchCopy } from "../../db/scratch.js";
 import { effectivePolicy } from "../../config/approval.js";
 import type { Logger } from "../../log.js";
+import { isDroppedRelations } from "../../domain/kinds/dropped-relations.js";
 import { sourceKindOf } from "../../domain/kinds/stored-request.js";
 import { everDismissedByPerson } from "../../trust/grounds.js";
 import type { ApprovalRerunAnswer } from "../../trust/rerun-schemas.js";
@@ -262,9 +263,9 @@ const DOUBT_IDS: Record<DoubtId, true> = {
 };
 const OTHER_DOUBTS: ReadonlySet<string> = new Set(Object.keys(DOUBT_IDS).filter((doubt) => doubt !== "digit-run"));
 
-/** Whether the classification would raise no mandatory exception without `digit-run`: `uncertain` alone, and for it no other doubt. */
+/** Whether the classification would raise no mandatory exception without `digit-run`: `uncertain` alone, and for it no other doubt nor a lost relation. */
 const heldOnlyByDigitRun = (classification: Classification): boolean =>
-  classification.exceptions.every((exception) => exception === "uncertain") && !classification.patterns.some((pattern) => OTHER_DOUBTS.has(pattern));
+  classification.exceptions.every((exception) => exception === "uncertain") && !classification.patterns.some((pattern) => OTHER_DOUBTS.has(pattern) || isDroppedRelations(pattern));
 
 /**
  * The measurement of `digit-run` (D474) on the sites `countDoubtSites` read: per rule of §5.3b and per field each key once

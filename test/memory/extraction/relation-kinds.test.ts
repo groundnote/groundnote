@@ -50,6 +50,8 @@ describe("graph.relation_kinds in the extraction (D501)", () => {
     expect(stored(w)).toEqual({ state: "done", entries: 1, relations_dropped: 2 });
     expect(w.proposals.proposals.map((p) => p.body.relations)).toEqual([[relation("product")]]);
     expect(w.proposals.proposals[0]?.body.statement).toBe(commitment().statement);
+    // The intake holds the statement for a person by this number (S17).
+    expect(w.proposals.proposals[0]?.relations_dropped).toBe(2);
     const lines = logged(w, "extraction-relations-dropped");
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatchObject({ scope: "acme", job: job.job, relations: 2 });
@@ -61,6 +63,7 @@ describe("graph.relation_kinds in the extraction (D501)", () => {
     const job = await claimOne(w);
     await w.service.deliver(job.job, { lease: job.lease, windows: [{ index: 1, output: result([commitment({ relations: [relation("customer")] })]) }], usage: USAGE });
     expect(stored(w)).toEqual({ state: "done", entries: 1 });
+    expect(w.proposals.proposals[0]).not.toHaveProperty("relations_dropped");
     expect(logged(w, "extraction-relations-dropped")).toEqual([]);
   });
 

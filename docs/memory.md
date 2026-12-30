@@ -78,7 +78,7 @@ Shapes: `src/contracts/extraction.ts`; config `memory.extraction`, off until an 
 - **Trigger.** The writer of a source version calls `SourceVersionListener.stored` in its own transaction, so version and job
   exist together: around `storeAndRefresh` in `src/feeders/ingest.ts` and `src/http/routes/sources.ts`. `ExtractionProbe` runs one pack without proposing, for capture cases.
 - **Checks in code.** The quote check (invariant 3, `422 quote-not-found`), the schema per kind, refs only from the pack,
-  relations only of a kind in `graph.relation_kinds` (another falls away alone, counted as `relations_dropped`, D501),
+  relations only of a kind in `graph.relation_kinds` (another falls away alone, counted as `relations_dropped`, D501; a person then decides the statement, D502),
   duplicates over `(source_id, normalized quote, kind)`. Above `MAX_ENTRIES_PER_SOURCE` the mandatory exception `volume`
   applies; above `MAX_ENTRIES_HARD` the output is refused. What passes goes through `ProposalPort` on `intake()` and the scope's mode.
 - **Runners.** One job interface, two runners, checked alike. `external` (the default) runs outside the service with the new

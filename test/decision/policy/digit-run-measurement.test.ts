@@ -247,7 +247,7 @@ describe("D474: the approval rerun counts exception sets, digit-run rules and fi
   });
   const SETTINGS = searchSettings(parseConfig(validConfig()));
 
-  function stored(text: string, statements: readonly string[]): Stores {
+  function stored(text: string, statements: readonly string[], relationsDropped = 0): Stores {
     const stores = openStores(tempDir());
     opened.push(stores);
     stores.scopes.create("acme");
@@ -258,7 +258,7 @@ describe("D474: the approval rerun counts exception sets, digit-run rules and fi
     for (const statement of statements) {
       const created = intake(db, proposal({ statement, quote: QUOTE }), {
         channel: "mcp", grantId: "service:1", rights: ["read", "propose"], now: NOW, publicUrl: "https://groundnote.example.org", search: SETTINGS,
-        approval: APPROVAL, feeders: [], release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW),
+        approval: APPROVAL, feeders: [], release: undefined, agentEmails: new Set<string>(), log: jsonLogger(() => undefined, () => NOW), relationsDropped,
       });
       expect(created.ok).toBe(true);
     }
@@ -310,6 +310,12 @@ describe("D474: the approval rerun counts exception sets, digit-run rules and fi
     const dry = rerun(stores, true);
     expect(dry.held_exception_sets).toEqual({ uncertain: 1 });
     expect(dry.held_patterns).toMatchObject({ "digit-run": 1, "foreign-letter": 1 });
+    expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_leave_no_exception: 0 });
+  });
+
+  it("counts a freed proposal that also lost a relation as freed, not as left without an exception (D502)", () => {
+    const dry = rerun(stored(BODY, ["Schwarze Haken der Montage vom 12.03.2026 bis 18.03.2026 zuerst anfragen."], 1), true);
+    expect(dry.held_exception_sets).toEqual({ uncertain: 1 });
     expect(dry.digit_run_shadow).toEqual({ would_free: 1, would_leave_no_exception: 0 });
   });
 

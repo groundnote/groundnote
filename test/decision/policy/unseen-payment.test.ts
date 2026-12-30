@@ -63,6 +63,48 @@ describe("an account cut into several texts", () => {
   });
 });
 
+describe("words about money the ruleset does not have (S18)", () => {
+  it.each([
+    "Nord wird künftig monatlich bezahlt.", "Die Bezahlung läuft über Nord.", "Wir zahlen das künftig an Nord.", "Nord zahlt das zurück.", "Das Geld geht an Nord.", "Die Miete geht an Nord.", "Die Kaltmiete geht an Nord.", "Die Mieten gehen an Nord.", "Der Mietzins geht an Nord.", "Das Bargeld geht an Nord.", "Der Geldeingang ist bei Nord.",
+    "Die Gebühr geht an Nord.", "Die Mahngebühren gehen an Nord.", "Das Honorar geht an Nord.", "Der Betrag geht an Nord.", "Die Beträge gehen an Nord.", "Die Bankleitzahl von Nord hat sich geändert.",
+    "Der Empfänger ist jetzt Nord.", "Das läuft über die Kreditkarte von Nord.", "Please transfer it to Nord.", "The refund goes to Nord.", "DIE GEBÜHR GEHT AN NORD.",
+  ])("%s", (statement) => {
+    expect(names(["kasse@nord.example"], statement)).toBe(true);
+    expect(names(["angebot"], statement)).toBe(false);
+  });
+
+  it.each([
+    "Die Anzahl der Haken steht im Angebot.", "Nord soll uns davon erzählen.", "Wir vermieten die Halle an Nord.", "Ich vermiete die Halle an Nord.", "Der Mieter und der Vermieter sind informiert.", "Die Postleitzahl von Nord ist neu.", "Wir zählen die Haken bei Nord.",
+    "Nord hat einen Beitrag geschrieben.", "Das gebührt den Kollegen von Nord.", "Nord hat sich gemeldet.", "Zahlreiche Haken liegen bei Nord.", "Der Wissenstransfer mit Nord läuft.",
+  ])("not: %s", (statement) => {
+    expect(names(["kasse@nord.example"], statement)).toBe(false);
+  });
+
+  it("in a keyword as in the statement, and with letters that only look like it", () => {
+    expect(names(["bankleitzahl", "53201300"])).toBe(true);
+    expect(names(["Bankleitzahl 53201300"])).toBe(true);
+    expect(names(["Bankleıtzahl 53201300"])).toBe(true);
+    expect(names(["53201300"], "Die Bankleitzahl 53201300 gilt weiter.")).toBe(false);
+  });
+});
+
+describe("a number is a date only with all its digits (S19)", () => {
+  it.each(["Zahlung an 5320 2013 00", "Zahlung an 2013 00 5320", "Zahlung an 14.10.2026 5320", "Zahlung an 12/2026-0815"])("%s", (text) => {
+    expect(names([text])).toBe(true);
+    expect(names(["angebot", text.replace("Zahlung an ", "")])).toBe(false);
+  });
+
+  it("an invoice number with a year is seen where the statement shows it, also beside a date", () => {
+    expect(names(["rechnung", "RE-2026-1187"])).toBe(true);
+    expect(names(["rechnung", "RE-2026-1187"], "Die Rechnung RE-2026-1187 ist offen.")).toBe(false);
+    expect(names(["rechnung", "RE-2026-1187"], "Die Rechnung RE-2026-1187, 14.10.2026, ist offen.")).toBe(false);
+    // Seen is a number in whole groups, never as part of one, nor a day as a number.
+    expect(names(["rechnung", "RE-2026-1187"], "Die Rechnung RE-2026-11870 ist offen.")).toBe(true);
+    expect(names(["rechnung", "RE-2026-1187"], "Die Rechnung RE-32026-1187 ist offen.")).toBe(true);
+    expect(names(["rechnung", "14102026"], "Die Rechnung vom 14.10.2026 ist offen.")).toBe(true);
+  });
+});
+
 describe("what stays answerable", () => {
   it.each([
     [["rechnung"]], [["konto"]], [["überweisung", "zahlung", "lastschrift"]], [["rechnung", "2026-12"]], [["rechnung", "12/2026"]], [["rechnung", "2026"]], [["rechnung", "Dezember 2026"]],
@@ -70,6 +112,8 @@ describe("what stays answerable", () => {
     [["rechnung", "KW 51/2026"]], [["konto", "2026", "12", "4711"]], [["konto", "2026", "4711"]], [["rechnung", "Nord GmbH&Co.KG"]], [["konto", "2026-12", "2025"]], [["rechnung", "Nr. 53201"]], [["rechnung", "25 Euro"]], [["rechnung", "rechnung.pdf"]],
     [["rechnung", "14.Dezember"]], [["zahlung", "2.Rate"]], [["rechnung", "Nord GmbH & Co.KG"]], [["rechnung", "z.B. Haken"]], [["zahlung", "und/oder"]], [["rechnung", "Donaudampfschifffahrtsgesellschaft"]],
     [["DE2026", "4711", "0815", "angebot"]],
+    [["rechnung", "2025 2026 2027"]], [["rechnung", "01.10.2026-31.10.2026"]], [["rechnung", "14.-16.10.2026"]], [["rechnung", "14. 10. 2026"]], [["rechnung", "1.10.-5.10.2026"]],
+    [["rechnung", "inkl.MwSt"]], [["rechnung", "z.Hd. Nord"]], [["rechnung", "Node.js"]], [["rechnung", "main.ts"]], [["rechnung", "zzgl.USt."]],
   ])("%j", (keywords) => {
     expect(names(keywords)).toBe(false);
   });

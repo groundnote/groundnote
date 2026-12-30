@@ -11,6 +11,7 @@ import {
 import { answerError, type Db } from "../../db/connection.js";
 import type { ProposalRequest } from "../../domain/proposal-schemas.js";
 import { MAX_POSSIBLE_DUPLICATES } from "../../domain/duplicates.js";
+import { relationsDropped, withDroppedCount } from "../../domain/kinds/dropped-relations.js";
 import { quoteSupportLifted } from "../../domain/quote-rejudge.js";
 import {
   allSegments,
@@ -141,7 +142,7 @@ export interface Classification {
   /**
    * Text pattern ids as `<id>@P` / `<id>@S`, then as `<id>@N` those of the window around the quote that decide
    * `external-sensitive` (r12; none where the source counted whole), then the bare contradiction and doubt ids, then
-   * `one-off:<anchor>@P` and `DUE_PATTERN`.
+   * `one-off:<anchor>@P` and `DUE_PATTERN`, last `relations-dropped:<n>`, which no text raises (`withDroppedRelations`).
    */
   patterns: string[];
   /** `<signal-id>@<field>` of the injection detector. */
@@ -879,13 +880,22 @@ export function classifyRead(db: Db, request: ProposalRequest, context: Classify
  */
 const KEPT_EXCEPTIONS: readonly MandatoryException[] = ["quality-gate", "quote-support"];
 
+/** `classification` of a statement that lost `dropped` relations (D502): `uncertain`, and their number among the patterns. */
+export function withDroppedRelations(classification: Classification, dropped: number): Classification {
+  if (dropped === 0) return classification;
+  const raised = new Set<MandatoryException>([...classification.exceptions, "uncertain"]);
+  return { ...classification, exceptions: MANDATORY_EXCEPTIONS.filter((e) => raised.has(e)), patterns: withDroppedCount(classification.patterns, dropped) };
+}
+
 /**
  * `classification` with the kept exceptions of every earlier classification of the rule added, in the order of
  * `MANDATORY_EXCEPTIONS`. Every re-classification of an open proposal reads through it: the trust follow-up, the approval
  * rerun (D455) and step 3b of the source refresh. A newer answer of the rejudge lifts `quote-support` (D470); it carries
- * no trust ground, which reads only `quote_supported`.
+ * no trust ground, which reads only `quote_supported`. The relations the extraction left out are kept the same way (D502):
+ * the stored statement does not show that one is missing.
  */
-export function withKeptExceptions(db: Db, ruleId: string, classification: Classification): Classification {
+export function withKeptExceptions(db: Db, ruleId: string, found: Classification): Classification {
+  const classification = withDroppedRelations(found, relationsDropped(db, ruleId));
   const stored = db.prepare("SELECT exceptions FROM classification WHERE rule_id = ?").pluck().all(ruleId) as string[];
   const kept = new Set(stored.flatMap((row) => (JSON.parse(row) as string[]).filter((e): e is MandatoryException => (KEPT_EXCEPTIONS as readonly string[]).includes(e))));
   if (kept.has("quote-support") && quoteSupportLifted(db, ruleId)) kept.delete("quote-support");

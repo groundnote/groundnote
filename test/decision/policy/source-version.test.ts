@@ -51,9 +51,9 @@ function scope(opened: Stores[], supportOn = false, trusted = false) {
     motivated_by: [],
     fulfils: [],
   });
-  const extracted = async (quote: string, version: number, saidAt = "2026-01-05T09:00:00Z", statement?: string) => {
+  const extracted = async (quote: string, version: number, saidAt = "2026-01-05T09:00:00Z", statement?: string, dropped = 0) => {
     const p = base(quote, saidAt, statement);
-    return port.propose({ ...p, source: { ...p.source, version }, origin: { by: "extraction", job: `acme-j000${String(version)}`, profile_hash: "p1" } });
+    return port.propose({ ...p, ...(dropped === 0 ? {} : { relations_dropped: dropped }), source: { ...p.source, version }, origin: { by: "extraction", job: `acme-j000${String(version)}`, profile_hash: "p1" } });
   };
   const byAgent = async (quote: string) => port.propose({ ...base(quote, "2026-01-05T09:00:00Z"), origin: { by: "agent", grant: "grant-1", can_read: true } });
   const refresh = (text: string): void => {
@@ -114,16 +114,17 @@ describe("a proposal others were rejected behind (D480, S1)", () => {
   });
 
   it.each([
-    ["another statement is filed beside it", "Die Mail sagt etwas anderes.", false],
-    ["the same statement takes its place and is kept in turn", `Die Mail sagt: ${KEPT}`, true],
-  ])("its quote from a newer version: %s", async (_, statement, takes) => {
+    ["another statement is filed beside it", "Die Mail sagt etwas anderes.", false, 0],
+    ["the same words without a relation that was left out are filed beside it (D502)", `Die Mail sagt: ${KEPT}`, false, 1],
+    ["the same statement takes its place and is kept in turn", `Die Mail sagt: ${KEPT}`, true, 0],
+  ])("its quote from a newer version: %s", async (_, statement, takes, dropped) => {
     const opened: Stores[] = [];
     try {
       const s = scope(opened);
       const [original, agent] = [await s.extracted(KEPT, 1), await s.byAgent(AGENT)].map((r) => idOf("ref" in r ? r.ref : ""));
       rejectBehind(s.db, original ?? "", agent ?? "");
       s.refresh(`${KEPT} ${DROPPED} ${AGENT} Neu dazu ein Satz.`);
-      const fresh = await s.extracted(KEPT, 2, "2026-01-05T09:00:00Z", statement);
+      const fresh = await s.extracted(KEPT, 2, "2026-01-05T09:00:00Z", statement, dropped);
       expect(fresh.outcome).toBe("created");
       const next = idOf("ref" in fresh ? fresh.ref : "");
       expect(s.open(original ?? "")).toBe(!takes);

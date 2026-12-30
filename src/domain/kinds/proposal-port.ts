@@ -17,6 +17,7 @@ import { recordSupported } from "../../trust/supported.js";
 import type { ProposalInput, ProposalRequest } from "../proposal-schemas.js";
 import { quoteFromAttachment, quoteKey } from "../quote-check.js";
 import { quoteRefusal } from "../proposals.js";
+import { NO_RELATION_DROPPED } from "./dropped-relations.js";
 import { causesOf, fileProposalLinks, type FileProposalLink, type LinkTally } from "./proposal-links.js";
 import { isOpenWhereStated, sameStatementKey, statementKey } from "./same-statement.js";
 import { requestOf, sourceKindOf, storedStatement, type StoredRow } from "./stored-request.js";
@@ -150,9 +151,11 @@ function outdatedProposals(db: Db, sourceId: string, version: number, grant: str
 /**
  * Whether `request` may take the place of `known`: nothing was rejected behind `known`, or it says the same by the one
  * definition the discard measurement uses (`sameStatementKey`, D481), so the statement others stood behind stays (D480).
+ * One that lost a relation says the same as none (D502).
  */
-function successorSays(db: Db, scope: string, known: string, request: ProposalRequest): boolean {
+function successorSays(db: Db, scope: string, known: string, request: ProposalRequest, dropped: number): boolean {
   if (!isDiscardOriginal(db, known)) return true;
+  if (dropped > 0) return false;
   const row = db.prepare("SELECT * FROM current_version WHERE rule_id = ?").get(known) as StoredRow;
   if (row.kind !== request.kind) return false;
   const held = sameStatementKey(row.kind, storedStatement(scope, row));
@@ -197,17 +200,17 @@ export function absorbCorroborating(db: Db, scope: string, other: { ruleId: stri
 /**
  * D437: the head that `proposal_key` holds for `sourceId` and the kind (any version, any quote) whose `statementKey` equals
  * the proposal's, first filed first. Nothing leaves the scope file; no search, no model call. A proposal that sets
- * `supersedes` or misses a part of its key matches nothing. Only the same `speaker` as stored matches: in an untrusted
+ * `supersedes`, misses a part of its key or lost a relation (`dropped`, D502) matches nothing, nor does a head that lost one. Only the same `speaker` as stored matches: in an untrusted
  * transcript a second speaker repeating a claim is no evidence that the first one made it.
  */
-function sameStatementHead(db: Db, scope: string, sourceId: string, request: ProposalRequest): string | undefined {
-  if (request.supersedes !== null) return undefined;
+function sameStatementHead(db: Db, scope: string, sourceId: string, request: ProposalRequest, dropped: number): string | undefined {
+  if (request.supersedes !== null || dropped > 0) return undefined;
   const wanted = statementKey(request.kind, request);
   if (wanted === null) return undefined;
   const heads = db
     .prepare(
       `SELECT c.* FROM current_version c JOIN rule r ON r.id = c.rule_id
-        WHERE c.rule_id IN (SELECT rule_id FROM proposal_key WHERE source_id = ? AND kind = ?) AND c.speaker IS ? ORDER BY r.seq`,
+        WHERE c.rule_id IN (SELECT rule_id FROM proposal_key WHERE source_id = ? AND kind = ?) AND c.speaker IS ? AND ${NO_RELATION_DROPPED} ORDER BY r.seq`,
     )
     .all(sourceId, request.kind, request.speaker) as StoredRow[];
   return heads.find((row) => statementKey(row.kind, requestOf(scope, row)) === wanted)?.rule_id;
@@ -221,17 +224,18 @@ const CORROBORATION_CANDIDATES = 20;
  * `statementKey` equals the proposal's, first filed first. A head is a confirmed rule (an open proposal may be the
  * suspicious one a person rejects, which would swallow this statement: security review S1), of the same kind, not
  * redacted, its source not redacted; a commitment or question only while `open`.
- * A proposal that sets `supersedes` or misses a part of its key matches nothing: when in doubt, a new entry.
+ * A proposal that sets `supersedes`, misses a part of its key or lost a relation (`dropped`, D502) matches nothing, nor does
+ * a rule that lost one: when in doubt, a new entry.
  */
-function corroboratedHead(db: Db, scope: string, sourceId: string, request: ProposalRequest, context: IntakeContext): { ruleId: string; version: number } | undefined {
-  if (request.supersedes !== null) return undefined;
+function corroboratedHead(db: Db, scope: string, sourceId: string, request: ProposalRequest, dropped: number, context: IntakeContext): { ruleId: string; version: number } | undefined {
+  if (request.supersedes !== null || dropped > 0) return undefined;
   const wanted = statementKey(request.kind, request);
   if (wanted === null) return undefined;
   const candidates = duplicateCandidates(db, { statement: request.statement, keywords: [] }, [], context.search, context.now, CORROBORATION_CANDIDATES);
   const head = db.prepare(
     `SELECT c.*, r.seq AS seq FROM current_version c JOIN rule r ON r.id = c.rule_id
       WHERE c.rule_id = ? AND c.kind = ? AND c.source_id <> ? AND c.status = 'confirmed'
-        AND ${RULE_NOT_REDACTED}
+        AND ${RULE_NOT_REDACTED} AND ${NO_RELATION_DROPPED}
         AND NOT EXISTS (SELECT 1 FROM redaction x WHERE x.target = 'source/' || c.source_id)`,
   );
   const matches = candidates
@@ -279,10 +283,14 @@ export class KindsProposalPort implements ProposalPort {
     const input = inputOf(proposal);
     if (input === null) return { outcome: "refused", code: "source-unknown", remedy: "Name a stored source." };
     const db = this.deps.open(proposal.scope);
+    const relationsDropped = proposal.relations_dropped ?? 0;
     // A quote or rationale from a mail attachment waits for `settle` even where support is off: it goes to a person (D414).
+    // One that lost a relation goes to a person whatever the judge says, and only its classification keeps the number, so it
+    // is classified now (D502).
     const hold =
-      this.deps.supportOn(proposal.scope) || (input.source.kind === "mail" && quotesFromAttachment(db, proposal.source.id, proposal.source.quote, input.kind, input.details));
-    const context: IntakeContext = { ...this.deps.context(proposal), hold, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) };
+      relationsDropped === 0 &&
+      (this.deps.supportOn(proposal.scope) || (input.source.kind === "mail" && quotesFromAttachment(db, proposal.source.id, proposal.source.quote, input.kind, input.details)));
+    const context: IntakeContext = { ...this.deps.context(proposal), hold, relationsDropped, ...(this.deps.gate === undefined ? {} : { gate: this.deps.gate }) };
     // The id the writer stores: a manual source is the caller's own `manual:<grant>`, whatever id it named.
     const sourceId = input.source.kind === "manual" ? `manual:${context.grantId}` : proposal.source.id;
     const key = [sourceId, quoteKey(proposal.source.quote), proposal.body.kind] as const;
@@ -293,7 +301,7 @@ export class KindsProposalPort implements ProposalPort {
       const keyed = db.prepare("SELECT rule_id FROM proposal_key WHERE source_id = ? AND quote_sha256 = ? AND kind = ?").pluck().get(...key) as string | undefined;
       const byQuote = keyed !== undefined && releaseStaleCorroboration(db, sourceId, keyed, context.now) ? undefined : keyed;
       // The same statement under another quote of the same source takes the path of a quote hit (D437).
-      const byStatement = byQuote === undefined && proposal.origin.by === "extraction" ? sameStatementHead(db, proposal.scope, sourceId, screened.request) : undefined;
+      const byStatement = byQuote === undefined && proposal.origin.by === "extraction" ? sameStatementHead(db, proposal.scope, sourceId, screened.request, relationsDropped) : undefined;
       const known = byQuote ?? byStatement;
       const expired = known !== undefined && isExpired(db, known);
       // The same quote extracted from a newer own version takes the key over (D410); the outdated one is replaced.
@@ -317,7 +325,7 @@ export class KindsProposalPort implements ProposalPort {
       // the proposal would wait (`hold`): the code-written link counts at once, so nobody would have judged that the new
       // quote carries the statement, neither the judge nor, for an attachment's quote, a person (V8 review R1).
       const corroborated =
-        known === undefined && !hold && proposal.origin.by === "extraction" ? corroboratedHead(db, proposal.scope, sourceId, screened.request, context) : undefined;
+        known === undefined && !hold && proposal.origin.by === "extraction" ? corroboratedHead(db, proposal.scope, sourceId, screened.request, relationsDropped, context) : undefined;
       if (corroborated !== undefined) {
         // The source's quote must stand in it like the quote of a filed proposal: the link counts as evidence (S15).
         const refused = quoteRefusal(db, screened.request.source, context.rights);
@@ -333,7 +341,7 @@ export class KindsProposalPort implements ProposalPort {
       }
       // Taking over the key of an expired or outdated proposal is what the source limit lets past (D393, D410).
       // D480: what others were rejected behind holds their statement; another statement of its quote is filed beside it.
-      const keeps = known !== undefined && outdated && !successorSays(db, proposal.scope, known, screened.request);
+      const keeps = known !== undefined && outdated && !successorSays(db, proposal.scope, known, screened.request, relationsDropped);
       const filing = known === undefined || keeps ? context : expired ? { ...context, takesOverExpired: known } : { ...context, takesOverOutdated: known };
       const result = fileScreened(db, screened.request, filing);
       if (!result.ok) return { answer: refusedOf(result), filed: null };

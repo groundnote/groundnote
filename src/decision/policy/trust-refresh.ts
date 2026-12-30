@@ -1,4 +1,5 @@
 import type { Db } from "../../db/connection.js";
+import { NO_RELATION_DROPPED } from "../../domain/kinds/dropped-relations.js";
 import { isOpenWhereStated, statementKey } from "../../domain/kinds/same-statement.js";
 import { requestOf, type StoredRow } from "../../domain/kinds/stored-request.js";
 import { RULE_NOT_REDACTED } from "../../domain/redacted.js";
@@ -219,15 +220,15 @@ export const SOURCE_NOT_REDACTED = "NOT EXISTS (SELECT 1 FROM redaction x WHERE 
 
 /**
  * The followable proposals of other sources with the same statement key as `row` (§17.4, decision A), oldest first: the
- * same kind, a commitment or question only while open, neither source redacted.
+ * same kind, a commitment or question only while open, neither source redacted, none that lost a relation (D502).
  */
 function sameStatement(db: Db, scope: string, row: StoredRow, context: PairReading, keys?: StatementSources): (StoredRow & { seq: number })[] {
   const wanted = statementKey(row.kind, requestOf(scope, row));
   if (wanted === null || !isOpenWhereStated(row)) return [];
   // No other source of the scope says it: the search below could only come back empty (V9b).
   if (keys !== undefined && ![...(keys.get(`${row.kind} ${wanted}`) ?? [])].some((source) => source !== row.source_id)) return [];
-  if (db.prepare(`SELECT 1 FROM rule_version c WHERE c.rule_id = ? AND c.version = ? AND ${SOURCE_NOT_REDACTED}`).get(row.rule_id, row.version) === undefined) return [];
-  const read = db.prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE r.id = ? AND c.kind = ? AND c.source_id <> ? AND ${FOLLOWED} AND ${SOURCE_NOT_REDACTED}`);
+  if (db.prepare(`SELECT 1 FROM rule r JOIN rule_version c ON c.rule_id = r.id WHERE c.rule_id = ? AND c.version = ? AND ${SOURCE_NOT_REDACTED} AND ${NO_RELATION_DROPPED}`).get(row.rule_id, row.version) === undefined) return [];
+  const read = db.prepare(`SELECT c.*, r.seq AS seq FROM rule r JOIN open_proposal c ON c.rule_id = r.id WHERE r.id = ? AND c.kind = ? AND c.source_id <> ? AND ${FOLLOWED} AND ${SOURCE_NOT_REDACTED} AND ${NO_RELATION_DROPPED}`);
   return duplicateCandidates(db, { statement: row.statement, keywords: [] }, [row.rule_id], context.search, context.now, PAIR_CANDIDATES)
     .map((candidate) => read.get(candidate.row.rule_id, row.kind, row.source_id) as (StoredRow & { seq: number }) | undefined)
     .filter((other): other is StoredRow & { seq: number } => other !== undefined && isOpenWhereStated(other) && statementKey(other.kind, requestOf(scope, other)) === wanted)

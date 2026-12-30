@@ -335,6 +335,33 @@ describe("G3: only the approval page decides what a front end cannot show in ful
   });
 });
 
+describe("G13: a statement whose extraction left a relation out (S17)", () => {
+  it.each([["the newest classification", 1], ["an earlier one", 2]] as const)("is decided on the approval page, as %s names it", async (_, versions) => {
+    const t = await asksApp();
+    propose(t.db, 1, { exceptions: null, fields: { statement: "Wir melden uns zum Angebot.", relations: "[]" } });
+    const row = { rule_id: idOf(1), ruleset: "r17", mode: "manual", classes: "[]", detector: "[]", sender: "none", sender_basis: "none", model: null, outcome: "review", reasons: '["uncertain"]', basis: "exception:uncertain", classified_at: AT };
+    insert(t.db, "classification", { ...row, version: 1, exceptions: '["uncertain"]', patterns: '["relations-dropped:2"]' });
+    if (versions === 2) {
+      insert(t.db, "rule_version", version({ rule_id: idOf(1), version: 2, statement: "Wir melden uns zum Angebot.", relations: "[]", reason: "policy-rerun:reclassify", changed_by: "policy@r17" }));
+      insert(t.db, "classification", { ...row, version: 2, exceptions: '["uncertain"]', patterns: "[]" });
+    }
+    const id = ask(t.db, 1, versions);
+    expect(await item(t)).toMatchObject({ confirms: null, decidable: false });
+    for (const answer of ["yes", "no"] as const) {
+      const { status, body } = await t.answer(id, refOf(1, versions), answer);
+      expect([status, body.error]).toEqual([409, "approval-page-only"]);
+    }
+  });
+
+  it("another doubt of the classification stays answerable", async () => {
+    const t = await asksApp();
+    propose(t.db, 1, { exceptions: ["uncertain"], fields: { relations: "[]" } });
+    const id = ask(t.db, 1);
+    expect(await item(t)).toMatchObject({ decidable: true });
+    expect((await t.answer(id, refOf(1), "yes")).status).toBe(200);
+  });
+});
+
 describe("G10 to G12: what stays answerable beside it", () => {
   it.each(["yes", "no"] as const)("G10: a relation without a ref, or with that of an entity, is answered with %s", async (answer) => {
     for (const ref of [undefined, "entity"]) {

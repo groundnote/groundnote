@@ -552,6 +552,14 @@ function quoteLostWarning(page: RulePage): Html {
   return html`<p class="alert" id="quote-lost" role="alert">The newest version of the source no longer contains this quote.</p>`;
 }
 
+/** D502: the statement does not show that something is missing from it. */
+function droppedRelations(page: RulePage): Html {
+  const n = page.relationsDropped;
+  if (n === 0) return html``;
+  const text = n === 1 ? "1 relation was left out: its kind is not in the list." : `${String(n)} relations were left out: their kinds are not in the list.`;
+  return html`<p class="alert" id="relations-dropped" role="alert">${text}</p>`;
+}
+
 function signals(page: RulePage): Html {
   const items: Html[] = [];
   if (page.source.kind === "manual") items.push(html`<li><a href="#unchecked">The quote was not checked against a source</a></li>`);
@@ -594,6 +602,7 @@ function decideForms(page: RulePage, viewer: Viewer, group: RuleGroup | null): H
 <p>Once confirmed, assistants answer with this rule. The quote cannot be changed.</p>
 ${signals(page)}
 ${quoteLostWarning(page)}
+${droppedRelations(page)}
 ${old?.status === "proposed" ? html`<p>Decide <a href="${ruleHref(old.id)}">${old.id}</a> first; then you can confirm this one.</p>` : html`<form method="post" action="${action}">${hidden("confirm", v, viewer)}
 <details><summary>Edit before confirming</summary>
 <label for="c-statement">Statement</label><textarea id="c-statement" name="change.statement" minlength="10" maxlength="500" required>${v.statement}</textarea>

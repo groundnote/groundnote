@@ -5,7 +5,7 @@ import { matchesOf, SCAN_MAX_CHARS } from "../../text/scan.js";
 import { skeleton } from "../../text/skeleton.js";
 import { amountThreshold, keywordsIn, moneyPatterns } from "./classify.js";
 import { ibanPatterns } from "./iban.js";
-import { IBAN_COUNTRIES, PAY_ACCOUNT, PD_PHONE_DATE } from "./ruleset.js";
+import { foldLatin, IBAN_COUNTRIES, PAY_ACCOUNT, PD_PHONE_DATE } from "./ruleset.js";
 
 /*
  * Payment data in what a front end does not show of a statement (architecture.md §17.6a). Not part of the ruleset: it
@@ -23,9 +23,10 @@ const OUTER = /^[^\p{L}\p{N}]+|[^\p{L}\p{N}/#=]+$/gu;
 const SCHEME = /\p{L}[\p{L}\p{N}+.-]{1,20}:\/\/\S/u;
 /** The last label of a domain, also that of a mail address, and what follows it: nothing, or a port, path, query or fragment. */
 const DOMAIN = /[\p{L}\p{N}]\.(xn--[a-z0-9-]{2,59}|\p{L}{2,24})(?=$|[^\p{L}\p{N}.-]|\.(?:$|[^\p{L}\p{N}]))/giu;
-/** Endings of files; none is a top-level domain. */
-const FILE_ENDINGS: ReadonlySet<string> = new Set([
+/** Endings of files, and of abbreviations and names written without a space (`inkl.MwSt`, `z.Hd.`, `Node.js`); none is a top-level domain. */
+const NO_TLD: ReadonlySet<string> = new Set([
   "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv", "txt", "xml", "json", "html", "htm", "jpg", "jpeg", "png", "gif", "tif", "tiff", "heic", "msg", "eml",
+  "mwst", "ust", "hd", "js", "ts",
 ]);
 /** `14.Dezember`, `2.Rate`, and the legal form `Co.KG`, written without a space. */
 const NO_DOMAIN = /^\d{1,2}\.\p{L}+$|(?:^|&)co\.kg$/iu;
@@ -34,7 +35,7 @@ const KEY_RUN = /[A-Za-z0-9]{20,}/g;
 
 function namesDomain(word: string): boolean {
   if (NO_DOMAIN.test(word)) return false;
-  return matchesOf(DOMAIN, word).some((m) => m.index + m[0].length < word.length || !FILE_ENDINGS.has((m[1] ?? "").toLowerCase()));
+  return matchesOf(DOMAIN, word).some((m) => m.index + m[0].length < word.length || !NO_TLD.has((m[1] ?? "").toLowerCase()));
 }
 
 const isPlace = (word: string): boolean =>
@@ -52,10 +53,52 @@ const DIGIT_GROUP = /\d(?:[^\p{L}\p{N}\n]{0,3}\d)*/gu;
 /** A month, a week or two years with a year: `2026-12`, `51/2026`, `2025/26`, `2025 2026`. */
 const PERIOD = /(?<!\d)(?:(?:19|20)\d\d(?:\s?[-/.–]\s?|\s)(?:(?:19|20)\d\d|\d\d)|(?:0?[1-9]|[1-4]\d|5[0-3])(?:\s?[-/.]\s?|\s)(?:19|20)\d\d)(?!\d)/gu;
 const YEAR = /(?<!\d)(?:19|20)\d\d(?!\d)/g;
+/** A day with spaces or as a span, which `PD_PHONE_DATE` does not know: `14. 10. 2026`, `14.-16.10.2026`, `1.10.-5.10.2026`. */
+const DAYS = /(?<!\d)(?:(?:0?[1-9]|[12]\d|3[01])\.(?:\s?(?:0?[1-9]|1[0-2])\.)?\s?[-–]\s?)?(?:0?[1-9]|[12]\d|3[01])\.\s?(?:0?[1-9]|1[0-2])\.\s?(?:19|20)\d\d(?!\d)/gu;
+const DATE_FORMS = [PD_PHONE_DATE, DAYS, PERIOD, YEAR];
 
-/** Without days, times and periods, which are no number to pay to; the digits around them still are one. */
+/** Without days, times and periods, which are no number to pay to. */
 const undated = (shaped: string): string => shaped.replace(PD_PHONE_DATE, " ").replace(PERIOD, " ");
-const numbersOf = (shaped: string): string[] => matchesOf(DIGIT_GROUP, undated(shaped)).map((m) => m[0].replace(/\D/gu, "")).filter((digits) => digits.length >= NUMBER_DIGITS);
+const digitsIn = (run: string): string => run.replace(/\D/gu, "");
+
+/** The runs of digits of a text that are no date; one is a date only with every digit in a date form, as in r10: `5320 2013 00` is none (S19). */
+function numbersOf(shaped: string): string[] {
+  const inDate = new Uint8Array(shaped.length);
+  for (const form of DATE_FORMS) for (const date of matchesOf(form, shaped)) inDate.fill(1, date.index, date.index + date[0].length);
+  return matchesOf(DIGIT_GROUP, shaped).filter((m) => !matchesOf(/\d/g, m[0]).every((digit) => inDate[m.index + digit.index] === 1)).map((m) => m[0]);
+}
+
+/** Whether a person who sees `run` sees the number: as whole groups of it, also beside a date, but as no part of a group. */
+function shows(run: string, digits: string): boolean {
+  const all = digitsIn(run);
+  const edges = new Set([0]);
+  let read = 0;
+  for (const group of run.match(/\d+/g) ?? []) edges.add((read += group.length));
+  for (let i = all.indexOf(digits); i >= 0; i = all.indexOf(digits, i + 1)) if (edges.has(i) && edges.has(i + digits.length)) return true;
+  return false;
+}
+
+/**
+ * Words about money beside `pay-kw`, on the skeleton (`ue` for `ü`), so the ruleset stays as it is (S18). Each says where a
+ * word of it may begin or end, so `Anzahl`, `erzählen`, `vermieten`, `Beitrag` and `Postleitzahl` are none.
+ */
+const MONEY_WORD = new RegExp(
+  [
+    "bezahl",
+    "(?<!\\p{L})(?:ab|an|aus|ein|nach|vor|voraus|zu|zurueck)?(?:ge|zu)?zahl(?:en?|t|te|ten|st)(?!\\p{L})",
+    "geld(?:e?s|ern?)?(?!\\p{L})|(?<!\\p{L})geld",
+    "(?<!ver)miete(?!\\p{L})|(?<!\\p{L})miet(?:en(?!\\p{L})|zins|preis|kosten|kaution)",
+    "gebuehr(?:en(?!d)|(?!\\p{L}))",
+    "honorar(?!y)",
+    "betrag(?:e?s|(?!\\p{L}))|betraegen?(?!\\p{L})",
+    "bankleitzahl",
+    "empfaenger",
+    "kreditkarte",
+    "(?<!\\p{L})(?:transfer(?:s|red|ring|ier\\p{L}*)?|refund(?:s|ed|ing|able)?)(?!\\p{L})",
+  ].join("|"),
+  "iu",
+);
+const aboutMoney = (shaped: string): boolean => keywordsIn(shaped).includes("pay-kw") || MONEY_WORD.test(shaped) || MONEY_WORD.test(foldLatin(shaped));
 
 const BIC_WORD = /(?<![\p{L}\p{N}])(?:bic|swift)(?![\p{L}\p{N}])/iu;
 const BIC_CODE = /^[A-Z]{6}[A-Z0-9]{2}(?:[A-Z0-9]{3})?$/;
@@ -73,7 +116,7 @@ function namesSplitAccount(shaped: readonly string[]): boolean {
  * Whether the unseen texts of one version hold payment data, read as the classification reads them (§5.3): in one text an
  * account or an amount from the threshold of the class on; over all of them an account cut into pieces, or a place money
  * may go to (a number, mail address, domain, link or wallet) while any text of the version, seen or not, has a word about
- * money (`pay-kw`). A place the person sees whole in the statement or its quote (`seen`) is none, and neither is the word
+ * money (`pay-kw` or {@link MONEY_WORD}). A place the person sees whole in the statement or its quote (`seen`) is none, and neither is the word
  * alone: it tells nobody where to pay or how much.
  */
 export function namesPayment(unseen: readonly ScanText[], seen: readonly string[], approval: ApprovalConfig | undefined): boolean {
@@ -89,7 +132,8 @@ export function namesPayment(unseen: readonly ScanText[], seen: readonly string[
   const all = [...texts.map(({ shaped }) => shaped), ...shown];
   const words = texts.flatMap(({ text }) => wordsOf(text)).filter((word) => !seenWords.has(placeKey(word)));
   if (words.some((word) => BIC_CODE.test(shapedOf(word))) && all.some((shaped) => BIC_WORD.test(shaped))) return true;
-  const seenNumbers = new Set(shown.flatMap(numbersOf));
-  const goesSomewhere = texts.some(({ shaped }) => numbersOf(shaped).some((digits) => !seenNumbers.has(digits))) || words.some((word) => isPlace(shapedOf(word)));
-  return goesSomewhere && all.some((shaped) => keywordsIn(shaped).includes("pay-kw"));
+  const seenNumbers = shown.flatMap(numbersOf);
+  const numbers = texts.flatMap(({ shaped }) => numbersOf(shaped)).map(digitsIn).filter((digits) => digits.length >= NUMBER_DIGITS);
+  const goesSomewhere = numbers.some((digits) => !seenNumbers.some((run) => shows(run, digits))) || words.some((word) => isPlace(shapedOf(word)));
+  return goesSomewhere && all.some(aboutMoney);
 }
